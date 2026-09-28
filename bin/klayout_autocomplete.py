@@ -13,13 +13,23 @@ import klayout.db as db
 EPS = 1  # dbu; a zero-size probe box never counts as interacting in klayout
 
 
+_UNIT_R = {}  # layer -> mean sheet resistance, as the last load_layers read it; island_anchor ranks by it
+_PITCH = {}   # layer -> pitch in layers.json units, likewise; fill_small_holes sizes by it
+
+
 def load_layers(path):
     """(metals, labels, vias, draw_by_name, widths) from a layers.json."""
     metals, labels, vias, draw_by_name, widths = {}, {}, [], {}, {}
     with open(path) as f:
         data = json.load(f)
+    _UNIT_R.clear()
+    _PITCH.clear()
     for e in data.get("Abstraction", []):
         name = e.get("Layer")
+        if isinstance(e.get("Pitch"), (int, float)):
+            _PITCH[name] = e["Pitch"]
+        if isinstance(e.get("UnitR"), dict) and "Mean" in e["UnitR"]:
+            _UNIT_R[name] = e["UnitR"]["Mean"]
         gno = e.get("GdsLayerNo")
         dt = e.get("GdsDatatype", {})
         if name is None or gno is None or "Draw" not in dt:
@@ -69,68 +79,107 @@ def label_hits(layout, cell, layer_spec, text):
             if txt == text]
 
 
-def which_polygon(polygons, x, y):
-    """Index of the polygon in `polygons` containing (x, y), or None."""
-    probe = db.Region(db.Box(x - EPS, y - EPS, x + EPS, y + EPS))
-    for i, poly in enumerate(polygons):
-        if not db.Region(poly).interacting(probe).is_empty():
-            return i
-    return None
+class _Conductors:
+    """The layout's conductors: metal polygons joined on one layer by contact and across layers only by a
+    via cut of that layer pair. Shapes on different layers that merely overlap in plan view stay apart."""
 
+    def __init__(self, layout, cell, metals, vias):
+        self.all_by_layer = {name: metal_region(layout, cell, spec) for name, spec in metals.items()}
+        self.order = list(metals)
+        self.nodes = []                                   # (layer, polygon)
+        for name, region in self.all_by_layer.items():
+            self.nodes += [(name, p) for p in region.merged().each()]
+        n_metal = len(self.nodes)
+        for vname, gno, dt, _a, _b in vias:
+            self.nodes += [(vname, p) for p in metal_region(layout, cell, (gno, dt)).merged().each()]
+        self.cell_size = max(1, round(2.0 / layout.dbu))  # 2 um buckets for the bbox index
+        self.grid = {}
+        for i, (name, p) in enumerate(self.nodes):
+            for key in self._keys(name, p.bbox()):
+                self.grid.setdefault(key, []).append(i)
+        self.parent = list(range(len(self.nodes)))
+        for vname, _g, _d, a, b in vias:
+            for i in (i for i, (n, _) in enumerate(self.nodes) if n == vname):
+                vr = db.Region(self.nodes[i][1])
+                for lay in (a, b):
+                    for j in self.near(lay, self.nodes[i][1].bbox()):
+                        if not (vr & db.Region(self.nodes[j][1])).is_empty():
+                            self._union(i, j)
+        self.root_of = [self._find(i) for i in range(len(self.nodes))]
+        self.n_metal = n_metal
 
-def _merged_islands(layout, cell, metals, vias):
-    """(merged conductor polygons, {layer: layer index}) for the whole hierarchy."""
-    all_by_layer = {name: metal_region(layout, cell, spec)
-                     for name, spec in metals.items()}
-    combined = db.Region()
-    for r in all_by_layer.values():
-        combined += r
-    for _name, gno, dt, _a, _b in vias:
-        combined += metal_region(layout, cell, (gno, dt))
-    combined.merge()
-    return list(combined.each()), all_by_layer
+    def _keys(self, layer, bb):
+        s = self.cell_size
+        for gx in range(bb.left // s, bb.right // s + 1):
+            for gy in range(bb.bottom // s, bb.top // s + 1):
+                yield (layer, gx, gy)
 
+    def near(self, layer, bb):
+        seen = set()
+        for key in self._keys(layer, bb):
+            for j in self.grid.get(key, ()):
+                if j not in seen and self.nodes[j][1].bbox().overlaps(bb):
+                    seen.add(j)
+                    yield j
 
-def _island_per_layer(islands_all, all_by_layer, idx):
-    """{layer_name: db.Region} -- one merged island's own contribution on
-    each metal layer, e.g. for building virtual_pins/obstacles from it."""
-    poly_region = db.Region(islands_all[idx])
-    per_layer = {}
-    for lname, lregion in all_by_layer.items():
-        part = lregion & poly_region
-        if not part.is_empty():
-            per_layer[lname] = part
-    return per_layer
+    def _find(self, i):
+        while self.parent[i] != i:
+            self.parent[i] = self.parent[self.parent[i]]
+            i = self.parent[i]
+        return i
+
+    def _union(self, i, j):
+        ri, rj = self._find(i), self._find(j)
+        if ri != rj:
+            self.parent[ri] = rj
+
+    def at(self, x, y, layer=None):
+        """Roots of the conductors covering (x, y), on `layer` if given, else on any metal, top layer first."""
+        probe = db.Box(x - EPS, y - EPS, x + EPS, y + EPS)
+        layers = [layer] if layer else list(reversed(self.order))
+        out = []
+        for lay in layers:
+            for j in self.near(lay, probe):
+                if not db.Region(self.nodes[j][1]).interacting(db.Region(probe)).is_empty():
+                    out.append(self.root_of[j])
+        return out
+
+    def island(self, root):
+        """{metal layer: Region} of one conductor."""
+        per_layer = {}
+        for i in range(self.n_metal):
+            if self.root_of[i] == root:
+                name, p = self.nodes[i]
+                per_layer.setdefault(name, db.Region()).insert(p)
+        return per_layer
+
+    def labelled(self, layout, cell, labels, text=None):
+        """{root: label text} for every label (or every label reading `text`) that sits on metal of its own
+        layer; a label with no metal of its layer under it falls back to any layer at that point."""
+        out = {}
+        for lname, lspec in labels.items():
+            for (t, x, y) in all_label_hits(layout, cell, lspec):
+                if text is not None and t != text:
+                    continue
+                for r in (self.at(x, y, lname) or self.at(x, y)[:1]):
+                    out.setdefault(r, t)
+        return out
 
 
 def net_islands(layout, cell, metals, labels, vias, net_name):
     """Conductor islands carrying a label equal to `net`."""
-    islands_all, all_by_layer = _merged_islands(layout, cell, metals, vias)
-
-    hit_islands = set()
-    for lname, lspec in labels.items():
-        for (x, y) in label_hits(layout, cell, lspec, net_name):
-            idx = which_polygon(islands_all, x, y)
-            if idx is not None:
-                hit_islands.add(idx)
-
-    result = [_island_per_layer(islands_all, all_by_layer, idx)
-              for idx in sorted(hit_islands)]
-    return result, all_by_layer
+    cond = _Conductors(layout, cell, metals, vias)
+    roots = sorted(cond.labelled(layout, cell, labels, net_name))
+    return [cond.island(r) for r in roots], cond.all_by_layer
 
 
 def net_name_for_point(layout, cell, metals, labels, vias, x, y):
     """Net label reachable from the island containing (x, y), or None."""
-    islands_all, _all_by_layer = _merged_islands(layout, cell, metals, vias)
-    idx = which_polygon(islands_all, x, y)
-    if idx is None:
-        return None
-    island_region = db.Region(islands_all[idx])
-    for lname, lspec in labels.items():
-        for (text, lx, ly) in all_label_hits(layout, cell, lspec):
-            probe = db.Region(db.Box(lx - EPS, ly - EPS, lx + EPS, ly + EPS))
-            if not (island_region & probe).is_empty():
-                return text
+    cond = _Conductors(layout, cell, metals, vias)
+    names = cond.labelled(layout, cell, labels)
+    for r in cond.at(x, y):
+        if r in names:
+            return names[r]
     return None
 
 
@@ -140,18 +189,51 @@ def region_to_um_rects(region, dbu):
             for p in region.decompose_trapezoids_to_region().each() for b in [p.bbox()]]
 
 
-def island_anchor(per_layer, widths):
-    """(layer, box): a wire-width rectangle inside an island, on its largest layer."""
-    lname, region = max(per_layer.items(), key=lambda kv: kv[1].area())
-    box = None
-    for p in region.each_merged():
-        box = p.bbox() if box is None else box + p.bbox()
+def island_anchor(per_layer, widths, unit_r=None):
+    """(layer, box): a wire-width rectangle on metal of the island, on its largest routing layer.
+
+    A layer ten times more resistive than the island's best one (a device's local interconnect) is used only
+    when nothing else is there, and the box sits inside the largest rectangle of that layer's metal."""
+    unit_r = unit_r if unit_r is not None else _UNIT_R
+    best = min((unit_r.get(n, 0) for n in per_layer), default=0)
+    usable = {n: r for n, r in per_layer.items() if not best or unit_r.get(n, best) < 10 * best} or per_layer
+    lname, region = max(usable.items(), key=lambda kv: kv[1].area())
+    box = max((p.bbox() for p in region.merged().decompose_trapezoids_to_region().each()),
+              key=lambda b: b.area())
     w = widths.get(lname, box.width())
     size = max(1, min(w, box.width(), box.height()))
     cx, cy = box.center().x, box.center().y
     anchor = db.Box(cx - size // 2, cy - size // 2,
                      cx - size // 2 + size, cy - size // 2 + size)
     return lname, anchor
+
+
+def _frag_macro(macro, per_layer, widths_layout_units, to_router_units, uu):
+    """(LEF text, placement leaf, (oX, oY)) for one island as a pin macro.
+
+    The pin is the island's whole metal on every layer the anchor rule would use, the anchor rect first, so the
+    router knows all of its own pin when it keeps same-net spacing instead of only a wire-width box inside it."""
+    lname, anchor = island_anchor(per_layer, widths_layout_units)
+    best = min((_UNIT_R.get(n, 0) for n in per_layer), default=0)
+    layers = [n for n in per_layer if not best or _UNIT_R.get(n, best) < 10 * best] or [lname]
+    shapes = [(lname, anchor)] + [(n, p.bbox()) for n in layers
+                                  for p in per_layer[n].merged().decompose_trapezoids_to_region().each()]
+    left = min(b.left for _, b in shapes); bottom = min(b.bottom for _, b in shapes)
+    right = max(b.right for _, b in shapes); top = max(b.top for _, b in shapes)
+    w, h = to_router_units(anchor.width()), to_router_units(anchor.height())
+    margin = max(w, h, 1)          # room for an escape point off the pin
+    ox, oy = to_router_units(left) - margin, to_router_units(bottom) - margin
+    mw, mh = to_router_units(right) - ox + margin, to_router_units(top) - oy + margin
+    rel = lambda b: (to_router_units(b.left) - ox, to_router_units(b.bottom) - oy,
+                     to_router_units(b.right) - ox, to_router_units(b.top) - oy)
+    port = ''.join(f"      LAYER {n} ;\n        RECT {' '.join(map(str, rel(b)))} ;\n" for n, b in shapes)
+    lef = (f"MACRO {macro}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n"
+           f"  UNITS\n    DATABASE MICRONS UNITS {uu} ;\n  END UNITS\n"
+           f"  SIZE {mw} BY {mh} ;\n"
+           f"  PIN P\n    DIRECTION INOUT ;\n    PORT\n{port}    END\n  END P\nEND {macro}\n")
+    leaf = {"abstract_name": macro, "concrete_name": macro, "bbox": [0, 0, mw, mh],
+            "terminals": [{"name": "P", "rect": list(rel(anchor))}]}
+    return lef, leaf, (ox, oy)
 
 
 def build_router_inputs(work_dir, net_name, islands, obstacles_by_layer,
@@ -165,35 +247,15 @@ def build_router_inputs(work_dir, net_name, islands, obstacles_by_layer,
 
     leaves, instances, lef_macros = [], [], []
     for i, per_layer in enumerate(islands):
-        lname, box = island_anchor(per_layer, widths_layout_units)
         macro = f"FRAG{i}"
-        w = to_router_units(box.width())
-        h = to_router_units(box.height())
-        # pad the macro so the router has room for an escape point off the pin
-        margin = max(w, h, 1)
-        mw, mh = w + 2 * margin, h + 2 * margin
-        lef_macros.append(
-            f"MACRO {macro}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n"
-            f"  UNITS\n    DATABASE MICRONS UNITS {uu} ;\n  END UNITS\n"
-            f"  SIZE {mw} BY {mh} ;\n"
-            f"  PIN P\n    DIRECTION INOUT ;\n    PORT\n"
-            f"      LAYER {lname} ;\n"
-            f"        RECT {margin} {margin} {margin + w} {margin + h} ;\n"
-            f"    END\n  END P\nEND {macro}\n"
-        )
-        leaves.append({
-            "abstract_name": macro, "concrete_name": macro,
-            "bbox": [0, 0, mw, mh],
-            "terminals": [{"name": "P", "rect": [margin, margin,
-                                                   margin + w, margin + h]}],
-        })
+        lef, leaf, (ox, oy) = _frag_macro(macro, per_layer, widths_layout_units, to_router_units, uu)
+        lef_macros.append(lef)
+        leaves.append(leaf)
         instances.append({
             "abstract_template_name": macro, "concrete_template_name": macro,
             "fa_map": [{"actual": net_name, "formal": "P"}],
             "instance_name": f"I_{i}",
-            "transformation": {"oX": to_router_units(box.left) - margin,
-                                "oY": to_router_units(box.bottom) - margin,
-                                "sX": 1, "sY": 1},
+            "transformation": {"oX": ox, "oY": oy, "sX": 1, "sY": 1},
         })
 
     placement = {
@@ -247,34 +309,15 @@ def build_router_inputs_multi(work_dir, nets, obstacles_by_layer, layout_dbu,
     leaves, instances, lef_macros, ndr_nets = [], [], [], []
     for ni, (net_name, islands, corridor_topology_um) in enumerate(nets):
         for i, per_layer in enumerate(islands):
-            lname, box = island_anchor(per_layer, widths_layout_units)
             macro = f"FRAG{ni}_{i}"
-            w = to_router_units(box.width())
-            h = to_router_units(box.height())
-            margin = max(w, h, 1)
-            mw, mh = w + 2 * margin, h + 2 * margin
-            lef_macros.append(
-                f"MACRO {macro}\n  CLASS BLOCK ;\n  ORIGIN 0 0 ;\n"
-                f"  UNITS\n    DATABASE MICRONS UNITS {uu} ;\n  END UNITS\n"
-                f"  SIZE {mw} BY {mh} ;\n"
-                f"  PIN P\n    DIRECTION INOUT ;\n    PORT\n"
-                f"      LAYER {lname} ;\n"
-                f"        RECT {margin} {margin} {margin + w} {margin + h} ;\n"
-                f"    END\n  END P\nEND {macro}\n"
-            )
-            leaves.append({
-                "abstract_name": macro, "concrete_name": macro,
-                "bbox": [0, 0, mw, mh],
-                "terminals": [{"name": "P", "rect": [margin, margin,
-                                                       margin + w, margin + h]}],
-            })
+            lef, leaf, (ox, oy) = _frag_macro(macro, per_layer, widths_layout_units, to_router_units, uu)
+            lef_macros.append(lef)
+            leaves.append(leaf)
             instances.append({
                 "abstract_template_name": macro, "concrete_template_name": macro,
                 "fa_map": [{"actual": net_name, "formal": "P"}],
                 "instance_name": f"I_{ni}_{i}",
-                "transformation": {"oX": to_router_units(box.left) - margin,
-                                    "oY": to_router_units(box.bottom) - margin,
-                                    "sX": 1, "sY": 1},
+                "transformation": {"oX": ox, "oY": oy, "sX": 1, "sY": 1},
             })
         if corridor_topology_um or corridor_pitch or corridor_guide_weight:
             net_entry = {"name": net_name}
@@ -463,6 +506,35 @@ def paint_rsmt_corridor(layout, cell, def_path, net_name, dbu,
     return inserted
 
 
+MIN_HOLE_UM2 = 0.14  # sky130's minimum met1/met2 enclosed area; larger layers scale it by pitch
+
+
+def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=1000):
+    """Fill the holes a completed net's own metal encloses, when small and empty; return how many.
+
+    A route that joins its own metal twice can close a ring whose hole is under the minimum enclosed area.
+    A hole is filled when it is smaller than max(MIN_HOLE_UM2, 2 pitch^2) on its layer and holds no metal of
+    that layer, so the fill can neither short nor narrow a spacing."""
+    filled = 0
+    um2 = 1.0 / (layout.dbu * layout.dbu)
+    for lname, region in per_layer.items():
+        spec = draw_by_name.get(lname)
+        if spec is None:
+            continue
+        pitch_um = _PITCH.get(lname, 0) / uu
+        limit = max(MIN_HOLE_UM2, 2 * pitch_um * pitch_um) * um2
+        others = all_by_layer.get(lname, db.Region())
+        idx = layout.layer(*spec)
+        for poly in region.merged().each():
+            for h in range(poly.holes()):
+                hole = db.Polygon([p for p in poly.each_point_hole(h)])
+                if hole.area() >= limit or not (others & db.Region(hole)).is_empty():
+                    continue
+                cell.shapes(idx).insert(hole)
+                filled += 1
+    return filled
+
+
 def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu):
     """Insert the routed geometry for `net_name` from a DEF into `cell`."""
     scale = (1.0 / dbu) / layout.dbu
@@ -622,8 +694,11 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
                              if rsmt and show_corridor else 0)
     obstacle_shapes = (paint_net_obstacles(layout, cell, debug_lef, draw_by_name, dbu_um)
                         if show_obstacles else 0)
-    islands2, _ = net_islands(layout, cell, metals, labels, vias, net_name)
+    islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
+    holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu)
+                    if len(islands2) == 1 else 0)
     return {"status": "completed" if len(islands2) == 1 else "still_broken",
+            "holes_filled": holes_filled,
             "net": net_name, "islands_before": len(islands),
             "islands_after": len(islands2), "shapes_inserted": inserted,
             "corridor_shapes": corridor_shapes,
@@ -785,9 +860,12 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
         inserted = paint_routed_def(layout, cell, routed_def, net_name, draw_by_name, uu)
         corridor_shapes = (paint_rsmt_corridor(layout, cell, routed_def, net_name, uu)
                             if rsmt and show_corridor else 0)
-        islands2, _ = net_islands(layout, cell, metals, labels, vias, net_name)
+        islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
+        holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu)
+                        if len(islands2) == 1 else 0)
         results[net_name] = {
             "status": "completed" if len(islands2) == 1 else "still_broken",
+            "holes_filled": holes_filled,
             "net": net_name, "islands_before": len(islands),
             "islands_after": len(islands2), "shapes_inserted": inserted,
             "corridor_shapes": corridor_shapes,
