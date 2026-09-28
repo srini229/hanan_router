@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for bin/check_nets.py, the routed-GDS connectivity check."""
 import json
+import math
 import os
 import subprocess
 import sys
@@ -163,6 +164,32 @@ class CheckNets(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn('SHORT N1 + N2', out)
         self.assertNotIn('ABSENT', out)
+
+    def test_abutment_through_rotated_hierarchy_is_connected(self):
+        """Two strips that meet edge to edge stay one conductor after flattening a rotated instance.
+
+        The DAC's latch: a leaf's pin strip ends at y 6.88, the latch's own wire starts where it ends, and the
+        latch is placed at 180 degrees. Flattened in floating point the two edges come out 6e-15 um apart
+        (46.779999999999994 against 46.78), which read as an open that the layout does not have.
+        """
+        g = os.path.join(self.d, 'r.gds')
+        lib = gdstk.Library(name='TOP', unit=1e-6, precision=1e-9)
+        leaf = lib.new_cell('LEAF')
+        leaf.add(gdstk.rectangle((2.44, 1.1), (2.72, 6.88), layer=69, datatype=20))
+        mid = lib.new_cell('MID')
+        mid.add(gdstk.Reference(leaf, (12.9, 39.48)))
+        mid.add(gdstk.rectangle((15.34, 38.8), (15.62, 40.58), layer=69, datatype=20))
+        top = lib.new_cell('TOP')
+        top.add(gdstk.Reference(mid, (48.16, 87.36), rotation=math.pi))
+        lib.write_gds(g)
+        dfl = os.path.join(self.d, 'r.def')
+        with open(dfl, 'w') as f:
+            f.write('VERSION 5.8 ;\nUNITS DISTANCE MICRONS 1000 ;\nNETS 1 ;\n- N1\n'
+                    '  + RECT M3 ( 32540 41000 ) ( 32820 46780 )\n'
+                    '  + RECT M3 ( 32540 46780 ) ( 32820 48560 )\n ;\nEND NETS\nEND DESIGN\n')
+        rc, out = self.run_tool(g, dfl)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('1 net(s), one conductor each', out)
 
 
 if __name__ == '__main__':

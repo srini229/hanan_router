@@ -156,6 +156,10 @@ def trace(gds, top, layers, stack='', layer_source=None, capm_layer=None, capm_c
     cell = cells[0].copy('flat')
     cell.flatten()
     k = lib.unit / 1e-6
+    # flattening rotates and mirrors in floating point, so two edges that meet on the database grid can land
+    # 1e-14 um apart and read as an open; back onto the grid, as integers times the grid step
+    q, step = lib.precision / lib.unit, lib.precision / 1e-6
+    on_grid = lambda v: round(v / q) * step
 
     abst = json.load(open(layers)).get('Abstraction', []) if layers else []
     gds_of = lambda name: next(((e.get('GdsLayerNo'), (e.get('GdsDatatype') or {}).get('Draw'))
@@ -166,15 +170,15 @@ def trace(gds, top, layers, stack='', layer_source=None, capm_layer=None, capm_c
     shapes, tags = [], []
     for p in cell.polygons:
         if (p.layer, p.datatype) in capm:
-            plates.append(Polygon([(x * k, y * k) for x, y in p.points]).buffer(0))
+            plates.append(Polygon([(on_grid(x), on_grid(y)) for x, y in p.points]).buffer(0))
         name = draw.get((p.layer, p.datatype))
         if not name:
             continue
         if len(p.points) == 4:
             (x0, y0), (x1, y1) = p.bounding_box()
-            g = box(x0 * k, y0 * k, x1 * k, y1 * k)
+            g = box(on_grid(x0), on_grid(y0), on_grid(x1), on_grid(y1))
         else:                 # a merged polygon's bounding box would swallow its neighbours
-            g = Polygon([(x * k, y * k) for x, y in p.points]).buffer(0)
+            g = Polygon([(on_grid(x), on_grid(y)) for x, y in p.points]).buffer(0)
         if g.is_empty or g.area == 0:
             continue          # some writers emit degenerate polygons at the origin
         shapes.append(g)
