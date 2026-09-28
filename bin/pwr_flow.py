@@ -282,11 +282,14 @@ def main():
                     help='pass 1 keeps one escape clear at every supply pin for pass 2')
     ap.add_argument('--supply-tree', action='store_true',
                     help='route supplies as a spanning tree over their pins and the grid, not a star from the grid')
+    ap.add_argument('--module-supplies', action='store_true',
+                    help='pass 1 also routes each sub-module\'s own supply nets, so the parent\'s signals and the '
+                         'grid leave room for them; pass 2 re-routes them into that room')
     ap.add_argument('--bidir', action='store_true',
                     help='route every metal in both directions; the supply grid keeps its H/V straps')
-    ap.add_argument('--stride', default='1',
+    ap.add_argument('--stride', default='7,8',
                     help='strap every Nth track; a comma list gives one value per '
-                         'grid layer, bottom-up (7,8 matches ALIGN on sky130)')
+                         'grid layer, bottom-up (default 7,8: ALIGN\'s own grid on sky130)')
     ap.add_argument('--args', default='-uu 1000 -escapepitch 8 -threads 1',
                     help='switches passed to every router pass')
     a = ap.parse_args()
@@ -306,7 +309,7 @@ def main():
 
     # --- pass 1: signals only, supplies held out as obstacles
     write_ndr(os.path.join(d, 'ndr_sig.json'),
-              [(m, [n for n in nets if n in sup], None, None)
+              [(m, [n for n in nets if n in sup] if m == top or not a.module_supplies else [], None, None)
                for m, nets in mods.items()])
     rc = run([a.router, '-d', route_layers, '-p', place, '-l', lef,
               '-ndr', 'ndr_sig.json', '-o', './', '-log', 'sig.log'] + extra
@@ -319,6 +322,14 @@ def main():
     for m in mods:
         if m != top and os.path.exists(os.path.join(d, f'{m}.def')):
             shutil.copy(os.path.join(d, f'{m}.def'), os.path.join(d, f'sig_{m}.def'))
+    # with --module-supplies every sub-module is finished after pass 1: pass 2 loads its pass-1 abstract as a
+    # fixed macro (-uil), whose supply pins are then one connected port each, and routes the top alone
+    il1 = os.path.join(d, 'pass1_abstracts')
+    if a.module_supplies:
+        os.makedirs(il1, exist_ok=True)
+        for m in mods:
+            if m != top and os.path.exists(os.path.join(d, f'{m}_interim_hier.lef')):
+                shutil.copy(os.path.join(d, f'{m}_interim_hier.lef'), il1)
 
     # --- grid, carved around what pass 1 committed at every level
     routed = def_shapes(os.path.join(d, f'{top}.def'))
@@ -353,19 +364,22 @@ def main():
         f.write(open(os.path.join(d, 'pgrid.lef')).read())
     # pass 2 re-routes each module alone: give it all pass-1 metal over it, and the straps
     straps = lef_pin_shapes(os.path.join(d, 'pgrid.lef'))
-    # pass 1 leaves stubs on the supply pins: those are what pass 2 must reach, not obstacles
+    # pass 1 leaves stubs on the supply pins: those are what pass 2 must reach, not obstacles. With
+    # --module-supplies a sub-module's supplies are finished wiring from pass 1 instead, kept and avoided
     committed = merge_shapes(def_shapes(os.path.join(d, f'{top}.def'), sup), *(
-        out_of_frame(def_shapes(os.path.join(d, f'sig_{m}.def'), sup), frames.get(m, []))
+        out_of_frame(def_shapes(os.path.join(d, f'sig_{m}.def'), () if a.module_supplies else sup),
+                     frames.get(m, []))
         for m in mods if m != top and os.path.exists(os.path.join(d, f'sig_{m}.def'))))
     obs = {m: committed if m == top else into_frame(merge_shapes(committed, straps), frames.get(m, []))
            for m in mods}
     write_ndr(os.path.join(d, 'ndr_pwr.json'),
-              [(m, [n for n in nets if n not in sup],
+              [(m, list(nets) if a.module_supplies and m != top else [n for n in nets if n not in sup],
                 obs[m] or None,
                 {n: f'X_PGRID/{n}' for n in nets if n in sup} if m == top and not a.supply_tree else None)
                for m, nets in mods.items()])
     rc = run([a.router, '-d', route_layers, '-p', 'pg_place.json', '-l', 'all.lef',
-              '-ndr', 'ndr_pwr.json', '-o', './', '-log', 'pwr.log'] + extra,
+              '-ndr', 'ndr_pwr.json', '-o', './', '-log', 'pwr.log'] + extra
+             + (['-uil', il1] if a.module_supplies else []),
              d, 'pwr.out')
     print(f'pass 2 (supplies) rc={rc}', flush=True)
     r2 = summarise(os.path.join(d, 'pwr.log'), 'supplies')
@@ -377,6 +391,10 @@ def main():
     for m in mods:
         sig = os.path.join(d, 'sig.def' if m == top else f'sig_{m}.def')
         if not os.path.exists(sig):
+            continue
+        if a.module_supplies and m != top:
+            shutil.copy(sig, os.path.join(d, f'{m}.def'))
+            print(f'  {"def kept":16} pass 1 with its supplies -> {m}.def', flush=True)
             continue
         # the grid and its stitch cuts exist only at the top
         sw, n = merge_def(os.path.join(d, f'{m}.def'), sig, sup,
