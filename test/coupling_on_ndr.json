@@ -1,0 +1,14 @@
+[
+ {
+  "module": "COUPLE_CONC_0",
+  "nets": [
+   {
+    "name": "V",
+    "avoid": [
+     "A"
+    ],
+    "avoid_weight": 2
+   }
+  ]
+ }
+]

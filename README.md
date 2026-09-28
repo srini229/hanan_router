@@ -86,7 +86,7 @@ hanan_router -d <layers.json> -p <netlist.json> -l <lef file> [options]
 | `-satpoint` | no | The pre-route escape check takes escapes from points along each pin, as the search does. |
 | `-reserveexcluded` | no | Keep one escape clear for every pin of a `do_not_route` net, for a later pass. |
 | `-noseed` | no | Do not seed grid lines inside corridor bands. |
-| `-guidedsym` | no | Route a symmetric pair's second net under the mirror guide only. By default, where the placement mirrored the pair's pins and the first net's pins lie on one side of the axis, the first net is routed clear of every other net's mirror as well, and the second is drawn as its exact mirror; a pair that cannot be mirrored, or whose mirror would not be legal, is guided. |
+| `-guidedsym` | no | Route a symmetric pair's second net under the mirror guide only. By default, where the placement mirrored the pair's pins and the first net's pins lie on one side of the axis, the first net is routed clear of every other net's mirror as well, and the second is drawn as its exact mirror. A pair with mirrored pins whose nets must cross the axis gets the first net's mirror clipped clear of the first net, with a crossover the second net's search draws. A pair that cannot be mirrored, or whose mirror would not be legal or does not close, is guided. |
 | `-softwires` | no | Measurement only: other nets' wires are not obstacles, only their pins, so the result overlaps nets and is not legal. A net still open this way is limited by its pins or the grid, not by contention for routing space. |
 | `-relaxvia` | no | In the final pass, retry a still-unrouted net's escape via with spacing relaxed to as close as 5 to (never on) a shape -- source pins first, then target pins too. |
 | `-threads <N>` | no | Route non-overlapping nets in parallel using `N` worker threads (default `1` = sequential). See [Parallel routing](#parallel-routing). |
@@ -120,7 +120,7 @@ The LEF/DEF can be visualized with [`klayout`](https://klayout.de/).
 * **Adjacent-obstacle retry.** When a net's straight wire would cap another net's M1 pin, the blocking pin is projected onto the adjacent metal as an obstacle so the first net detours and leaves the escape free.
 * **Coincident-pin merge.** Two different nets whose pins sit on the same point are physically one node; the router warns (`... has pin(s) coincident with net ...; merging them into one connected net`) and merges them so they route connected instead of shorting.
 * **Unconnected-pin protection.** Instance pins not wired to any net are added as obstacles so no route lands on them.
-* **Symmetric nets.** Net pairs marked `symmetric_nets` are routed mirror-symmetric. Where the placement mirrored the pair's pins and the first net's pins lie on one side of the axis, the first net is routed clear of every other net's mirror too and the second is drawn as its exact mirror. Otherwise (or with `-guidedsym`) the first net's route, mirrored across the axis, is a soft *deviation-cost* guide for the second net's A\* search (see [Symmetric nets](#symmetric-nets)).
+* **Symmetric nets.** Net pairs marked `symmetric_nets` are routed mirror-symmetric. Where the placement mirrored the pair's pins and the first net's pins lie on one side of the axis, the first net is routed clear of every other net's mirror too and the second is drawn as its exact mirror. Where the pins are mirrored but the nets must cross the axis (a cross-coupled pair), the second net is the first's mirror less every piece within spacing of the first net, and its own search bridges the pieces, which draws the crossover (log: `crossover mirror`, `SYMMETRY ... crossover`). Otherwise (or with `-guidedsym`) the first net's route, mirrored across the axis, is a soft *deviation-cost* guide for the second net's A\* search (see [Symmetric nets](#symmetric-nets)).
 * **Obstacle locality.** A net's search never leaves its pin bounding box expanded by a bounded margin, so the module's obstacles are indexed in an R-tree and each net is given only the obstacles near it. This keeps per-net routing cost proportional to the *local* obstacle count rather than the whole design's, without changing the routed result.
 
 * **Failure shortcuts.** A search that already failed is not run again. The exact problem -- obstacles, entry points and the flags that steer expansion -- is fingerprinted, and a repeat is skipped (`identical problem already failed`). A wire that has failed once in the block is also checked for reachability first: the free intervals of the Hanan grid are walked from the sources, and if no target segment can be reached the search is skipped outright (`no target is reachable from any source`). Both are exact -- A\* is deterministic, and the reachability walk over-approximates what the search can do, so only a negative answer is acted on.
@@ -262,6 +262,8 @@ The optional `-ndr <file>` is a JSON array of per-module objects. Module-level k
 | `clock_nets` | module | Mark a net as a clock with a named driver for ordering. |
 | `symmetric_nets` | module | Pairs of nets to route mirror-symmetrically (see [Symmetric nets](#symmetric-nets)). |
 | `deviation_cost` | module | Weight of the symmetry guide penalty (default `4`); higher hugs the mirror harder. |
+| `cap_critical`, `cap_weight` | net | Price the net's capacitance to substrate (see [Capacitance and coupling cost](#capacitance-and-coupling-cost)). |
+| `avoid`, `avoid_distance_um`, `avoid_weight` | net | Treat the named nets' metal as soft obstacles for this net (same section). |
 
 
 ## Symmetric nets
@@ -295,6 +297,25 @@ shortest path *near* the mirror) where obstacles make an exact mirror impossible
   `SYMMETRY module=<m> pair=<n1>,<n2> axis=<V|H>:<pos> maxdev=<d> meandev=<d>`,
   where `maxdev`/`meandev` are the residual distance of `net2`'s route from the
   mirror (`0` = a perfect mirror).
+
+
+## Capacitance and coupling cost
+
+Two optional per-net terms, both off unless a net's NDR entry sets them. With them off the router's output is
+unchanged byte for byte.
+
+* `"cap_critical": true` with `"cap_weight": λ` (default 1): each unit of the net's wire on layer z costs
+  λ · (met1 rate) · C_z / C_met1 more, where C_z is the layer's `UnitC` in the layers file (capacitance to substrate
+  of a default-width wire, aF/µm). A per-layer constant, so the grid still contains a minimum-cost route.
+* `"avoid": ["CLK", ...]` with `"avoid_distance_um": d` and `"avoid_weight": κ` (default 1): the committed metal
+  and pins of each named net, grown by d (default twice the layer spacing) plus half this net's width, is a soft
+  zone on its layer where each unit of this net's wire costs κ met1 rates more, and the named nets' metal on the
+  layers just above and below is a zone at κ/2. The cost is integrated exactly along each edge, and every zone
+  boundary is a grid line of the search, so the grid still contains a minimum-cost route. A net routes after
+  the nets it avoids, in every pass of the reorder loop.
+
+The log reports each use: `CAPCOST net ...`, `COUPLING net ... : avoid ...`, and per connection
+`COUPLING grid ...` with how many zone lines are grid lines.
 
 
 # Tests

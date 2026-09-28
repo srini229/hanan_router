@@ -64,6 +64,11 @@ LayerInfo::LayerInfo(const std::string& ljfile, const int uu) : _sbottom{nullptr
               it = l.find(key);
               if (it != l.end() && it->is_number()) mlayer->setMinArea(static_cast<long long>(static_cast<double>(*it) * uu * uu));
             }
+            it = l.find("UnitC");     // aF/um, a number or {"Mean": ...} like UnitR
+            if (it != l.end()) {
+              if (it->is_number()) mlayer->setUnitC(static_cast<double>(*it));
+              else if (it->is_object()) mlayer->setUnitC(it->value("Mean", 0.0));
+            }
             it = l.find("MinL");
             if (it != l.end() && it->is_number()) mlayer->setMinL(static_cast<int>(*it) * uu);
             it = l.find("MaxL");

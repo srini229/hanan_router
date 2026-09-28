@@ -1,0 +1,839 @@
+{
+ "leaves": [
+  {
+   "abstract_name": "PLACED",
+   "concrete_name": "PLACED",
+   "bbox": [
+    0,
+    0,
+    40800,
+    60670
+   ],
+   "terminals": [
+    {
+     "layer": "M1",
+     "netName": "P0",
+     "rect": [
+      12200,
+      53800,
+      28600,
+      54200
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P1",
+     "rect": [
+      35400,
+      42600,
+      37400,
+      43000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P2",
+     "rect": [
+      3400,
+      42600,
+      5400,
+      43000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P3",
+     "rect": [
+      15400,
+      34600,
+      17400,
+      35000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P4",
+     "rect": [
+      23400,
+      34600,
+      25400,
+      35000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P5",
+     "rect": [
+      13800,
+      12200,
+      17400,
+      12600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P6",
+     "rect": [
+      30600,
+      27400,
+      32600,
+      27800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P7",
+     "rect": [
+      7400,
+      32200,
+      11000,
+      32600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P8",
+     "rect": [
+      5000,
+      15400,
+      8600,
+      15800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P9",
+     "rect": [
+      16200,
+      28200,
+      16600,
+      33400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P10",
+     "rect": [
+      14600,
+      16200,
+      16600,
+      16600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P11",
+     "rect": [
+      23400,
+      23400,
+      27000,
+      23800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P12",
+     "rect": [
+      23400,
+      12200,
+      27000,
+      12600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P13",
+     "rect": [
+      29800,
+      32200,
+      33400,
+      32600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P14",
+     "rect": [
+      8200,
+      27400,
+      10200,
+      27800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P15",
+     "rect": [
+      32200,
+      15400,
+      35800,
+      15800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P16",
+     "rect": [
+      24200,
+      28200,
+      24600,
+      33400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P17",
+     "rect": [
+      13800,
+      23400,
+      17400,
+      23800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P18",
+     "rect": [
+      24200,
+      16200,
+      26200,
+      16600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P19",
+     "rect": [
+      37000,
+      25800,
+      37400,
+      31800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P20",
+     "rect": [
+      3400,
+      25800,
+      3800,
+      31800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P21",
+     "rect": [
+      23400,
+      11400,
+      27000,
+      11800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P22",
+     "rect": [
+      13800,
+      11400,
+      17400,
+      11800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P23",
+     "rect": [
+      12200,
+      53000,
+      28600,
+      53400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P24",
+     "rect": [
+      0,
+      0,
+      40800,
+      2400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P25",
+     "rect": [
+      1000,
+      6600,
+      39800,
+      7000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P26",
+     "rect": [
+      37000,
+      32200,
+      39000,
+      32600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P27",
+     "rect": [
+      29800,
+      31400,
+      33400,
+      31800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P28",
+     "rect": [
+      23400,
+      38600,
+      30200,
+      39000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P29",
+     "rect": [
+      36200,
+      36200,
+      36600,
+      41400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P30",
+     "rect": [
+      1800,
+      32200,
+      3800,
+      32600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P31",
+     "rect": [
+      7400,
+      31400,
+      11000,
+      31800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P32",
+     "rect": [
+      10600,
+      38600,
+      17400,
+      39000
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P33",
+     "rect": [
+      4200,
+      36200,
+      4600,
+      41400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P34",
+     "rect": [
+      24200,
+      7400,
+      26200,
+      7800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P35",
+     "rect": [
+      33000,
+      8200,
+      35000,
+      8600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P36",
+     "rect": [
+      14600,
+      7400,
+      16600,
+      7800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P37",
+     "rect": [
+      5800,
+      8200,
+      7800,
+      8600
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P38",
+     "rect": [
+      31400,
+      7400,
+      36600,
+      7800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P39",
+     "rect": [
+      34600,
+      35400,
+      38200,
+      35800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P40",
+     "rect": [
+      4200,
+      7400,
+      9400,
+      7800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P41",
+     "rect": [
+      2600,
+      35400,
+      6200,
+      35800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P42",
+     "rect": [
+      14600,
+      27400,
+      18200,
+      27800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P43",
+     "rect": [
+      22600,
+      27400,
+      26200,
+      27800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P44",
+     "rect": [
+      13000,
+      15400,
+      18200,
+      15800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P45",
+     "rect": [
+      22600,
+      15400,
+      27800,
+      15800
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M4",
+     "netName": "P46",
+     "rect": [
+      0,
+      58270,
+      40800,
+      60670
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P47",
+     "rect": [
+      22600,
+      45800,
+      31000,
+      46200
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P48",
+     "rect": [
+      9800,
+      45800,
+      18200,
+      46200
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P49",
+     "rect": [
+      13000,
+      49000,
+      27800,
+      49400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P50",
+     "rect": [
+      22600,
+      45000,
+      31000,
+      45400
+     ],
+     "netType": "pin"
+    },
+    {
+     "layer": "M1",
+     "netName": "P51",
+     "rect": [
+      9800,
+      45000,
+      18200,
+      45400
+     ],
+     "netType": "pin"
+    }
+   ]
+  }
+ ],
+ "modules": [
+  {
+   "abstract_name": "COMPARATOR",
+   "concrete_name": "COMPARATOR_0",
+   "parameters": [
+    "CLK",
+    "CROSSN",
+    "CROSSP",
+    "GND",
+    "INTERN",
+    "INTERP",
+    "OUTM",
+    "OUTP",
+    "VDD",
+    "VI+",
+    "VI-"
+   ],
+   "constraints": [],
+   "bbox": [
+    0,
+    0,
+    40800,
+    60670
+   ],
+   "global_signals": [],
+   "instances": [
+    {
+     "instance_name": "X0",
+     "abstract_template_name": "PLACED",
+     "concrete_template_name": "PLACED",
+     "transformation": {
+      "oX": 0,
+      "oY": 0,
+      "sX": 1,
+      "sY": 1
+     },
+     "fa_map": [
+      {
+       "formal": "P0",
+       "actual": "CLK"
+      },
+      {
+       "formal": "P1",
+       "actual": "CLK"
+      },
+      {
+       "formal": "P2",
+       "actual": "CLK"
+      },
+      {
+       "formal": "P3",
+       "actual": "CLK"
+      },
+      {
+       "formal": "P4",
+       "actual": "CLK"
+      },
+      {
+       "formal": "P5",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P6",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P7",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P8",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P9",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P10",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P11",
+       "actual": "CROSSN"
+      },
+      {
+       "formal": "P12",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P13",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P14",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P15",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P16",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P17",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P18",
+       "actual": "CROSSP"
+      },
+      {
+       "formal": "P19",
+       "actual": "GND"
+      },
+      {
+       "formal": "P20",
+       "actual": "GND"
+      },
+      {
+       "formal": "P21",
+       "actual": "GND"
+      },
+      {
+       "formal": "P22",
+       "actual": "GND"
+      },
+      {
+       "formal": "P23",
+       "actual": "GND"
+      },
+      {
+       "formal": "P24",
+       "actual": "GND"
+      },
+      {
+       "formal": "P25",
+       "actual": "GND"
+      },
+      {
+       "formal": "P26",
+       "actual": "INTERN"
+      },
+      {
+       "formal": "P27",
+       "actual": "INTERN"
+      },
+      {
+       "formal": "P28",
+       "actual": "INTERN"
+      },
+      {
+       "formal": "P29",
+       "actual": "INTERN"
+      },
+      {
+       "formal": "P30",
+       "actual": "INTERP"
+      },
+      {
+       "formal": "P31",
+       "actual": "INTERP"
+      },
+      {
+       "formal": "P32",
+       "actual": "INTERP"
+      },
+      {
+       "formal": "P33",
+       "actual": "INTERP"
+      },
+      {
+       "formal": "P34",
+       "actual": "OUTM"
+      },
+      {
+       "formal": "P35",
+       "actual": "OUTM"
+      },
+      {
+       "formal": "P36",
+       "actual": "OUTP"
+      },
+      {
+       "formal": "P37",
+       "actual": "OUTP"
+      },
+      {
+       "formal": "P38",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P39",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P40",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P41",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P42",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P43",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P44",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P45",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P46",
+       "actual": "VDD"
+      },
+      {
+       "formal": "P47",
+       "actual": "VI+"
+      },
+      {
+       "formal": "P48",
+       "actual": "VI-"
+      },
+      {
+       "formal": "P49",
+       "actual": "net050"
+      },
+      {
+       "formal": "P50",
+       "actual": "net050"
+      },
+      {
+       "formal": "P51",
+       "actual": "net050"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "scale_factor": 1
+}

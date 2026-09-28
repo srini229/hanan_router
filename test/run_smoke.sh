@@ -163,6 +163,19 @@ samenet_clean() {
   fi
 }
 
+# shorts_clean <name> <case> <lef> <layers> : test/check_shorts.py finds no cross-net short in the case's DEF
+shorts_clean() {
+  local name=$1 dir="$OUTROOT/$2" out rc
+  out=$(python3 ./check_shorts.py "$(ls "$dir"/*_0.def | head -1)" "$3" "$4" 2>&1)
+  rc=$?
+  out=$(echo "$out" | tail -1)
+  if [ $rc = 0 ] && [ "$out" = "0 short(s)" ]; then
+    echo "PASS $name"; PASS=$((PASS+1))
+  else
+    echo "FAIL $name :$out;"; FAIL=$((FAIL+1)); ERRS="$ERRS$name:$out;\n"
+  fi
+}
+
 # sol_cuts <name> <case> <n> : the replayed wire's solution draws exactly n via cuts
 sol_cuts() {
   local name=$1 dir="$OUTROOT/$2" n
@@ -1147,13 +1160,28 @@ LOGNOT="guided by"
 run_case symmetry_exact "" -d $IN/magical/layers.json -p $IN/magical/ota2/placement.json -l $IN/magical/ota2/cell.lef \
   -ndr $IN/magical/ota2_ndr.json -uu 1000 -reorder 30
 
-# 55d4. symmetry_planar_fallback: the harness strong_arm_latch. Kept to the guide's layers, OUTN takes the track
+# 55d4. symmetry_planar_fallback: the harness strong_arm_latch, under the guide (-guidedsym: its pair crosses the
+#       axis and would otherwise be drawn as a crossover mirror, 55d5). Kept to the guide's layers, OUTN takes the track
 #       CLK needs and the block ends one net open; re-routed with the guide on planar distance only (only the
 #       hierarchies with symmetric pairs that are still open), every net routes.
 LOGMUST="re-routing them with the symmetry guide on planar distance only|ROUTE_SUMMARY module=STRONG_ARM_LATCH_0 nets=8 unrouted=0"
 LOGNOT="corner pin escape left"
 run_case symmetry_planar_fallback "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
+  -l $IN/sym_latch/combined.lef -ndr $IN/sym_latch/route_ndr.json -uu 1000 -reorder 30 -guidedsym
+
+# 55d5. symmetry_crossover: the same latch by default. OUTP and OUTN cross the axis with mirrored pins, so OUTN is
+#       OUTP's mirror clipped clear of OUTP, the pieces bridged by its own search: most of it lies on the mirror.
+LOGMUST="crossover mirror : OUTN from OUTP|pair=OUTP,OUTN .*mirrored=0\.[89].* crossover|ROUTE_SUMMARY module=STRONG_ARM_LATCH_0 nets=8 unrouted=0"
+run_case symmetry_crossover "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
   -l $IN/sym_latch/combined.lef -ndr $IN/sym_latch/route_ndr.json -uu 1000 -reorder 30
+
+# 55d6. symmetry_crossover_cut: MAGICAL's comparator on its default layers (met5 top, one direction per layer).
+#       CROSSP and CROSSN cross the axis; a mirrored CROSSN cut once stayed on CROSSP's met1 after the metal around
+#       it was clipped away, a short no same-layer check sees. check_shorts.py must find nothing.
+LOGMUST="crossover mirror : CROSSN from CROSSP|ROUTE_SUMMARY module=COMPARATOR_0 nets=12 unrouted=0"
+run_case symmetry_crossover_cut "" -d $IN/magical/layers_m5hv.json -p $IN/magical/comp/placement.json \
+  -l $IN/magical/comp/cell.lef -ndr $IN/magical/comp/ndr.json -uu 1000 -reorder 30
+shorts_clean symmetry_crossover_cut_shorts symmetry_crossover_cut magical/comp/cell.lef magical/layers_m5hv.json
 
 # 55e. samenet_*: MAGICAL placements (met4 cap, every layer bidirectional, -viacost 10); each design broke a
 #      same-net rule before its fix -- ota1 a stacked via's pad cross, ota3 gaps to its own shapes, leung_nmcnr
@@ -1227,6 +1255,32 @@ else
   echo "FAIL pwr_grid_route : grid generation failed"
   FAIL=$((FAIL+1)); ERRS="${ERRS}pwr_grid_route:gen-failed;\n"
 fi
+
+# 32b. coupling_zone: NDR "avoid". Victim V (M1, vertical) must cross aggressor A (M2, horizontal). With
+#      avoid [A] at weight 2 the crossing lies in V's half-weight zone on M1 (A's metal grown by half V's width,
+#      64 units), so V's solution costs exactly 0.5 x 2 x 50 (M1 rate) x 64 = 3200 more than with no avoid:
+#      the penalty is integrated along the edge, whose two endpoints both lie outside the zone. V also routes after
+#      A, and every zone boundary inside V's search box is a grid line.
+run_case coupling_off "COUPLE_CONC_0.def" \
+  -d $IN/layers.json -p $IN/coupling.netlist.json -l $IN/coupling.lef -ndr $IN/coupling_off_ndr.json
+LOGMUST="COUPLING net V : avoid A"
+run_case coupling_on "COUPLE_CONC_0.def" \
+  -d $IN/layers.json -p $IN/coupling.netlist.json -l $IN/coupling.lef -ndr $IN/coupling_on_ndr.json
+coupling_checks() {
+  local off="$OUTROOT/coupling_off/route.log" on="$OUTROOT/coupling_on/route.log" errs="" coff con
+  coff=$(awk '/sol found/ && /for V__/ { print $(NF-2) }' "$off" | head -1)
+  con=$(awk '/sol found/ && /for V__/ { print $(NF-2) }' "$on" | head -1)
+  awk -v a="$con" -v b="$coff" 'BEGIN { d = a - b; exit !(d > 3199.5 && d < 3200.5) }' || errs="$errs cost $coff->$con;"
+  grep -q "ROUTING_ORDER.* : A, V" "$on" || errs="$errs order;"
+  awk '/^COUPLING grid/ { n++; if ($5 != $7 || $11 != $13) bad++ } END { exit !(n > 0 && bad == 0) }' "$on" \
+    || errs="$errs grid-lines;"
+  if [ -z "$errs" ]; then
+    echo "PASS coupling_zone"; PASS=$((PASS+1))
+  else
+    echo "FAIL coupling_zone :$errs"; FAIL=$((FAIL+1)); ERRS="${ERRS}coupling_zone:$errs\n"
+  fi
+}
+coupling_checks
 
 # 33. parallel speedup (opt-in, timing-based, ~2-4s): a batch of many disjoint,
 #     individually-expensive nets routes substantially faster with N worker

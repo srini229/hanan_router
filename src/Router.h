@@ -733,6 +733,55 @@ class Router {
     int _guidePitch{0};   // >0: per-unit-length mode, deviation measured in these units
     bool _hasGuide{false};
 
+    // NDR cap_critical / avoid, added to any guide: a rate per layer, and soft zones at _zoneWeight (full) or half
+    // of it, integrated along each edge; the zone boundaries are grid lines
+    std::vector<CostType> _netCapExtra;
+    std::vector<Geom::Rects> _zoneFull, _zoneHalf;
+    std::set<int> _zoneXCoords, _zoneYCoords;   // zone boundaries: always grid lines, never thinned
+    CostType _zoneWeight{0};
+    bool _hasNetExtra{false};
+    // length of the segment (a..b along the axis, at c across it) strictly inside the union of rs
+    static long coveredLength(const Geom::Rects& rs, const bool horiz, const int c, int a, int b)
+    {
+      if (a > b) std::swap(a, b);
+      std::vector<std::pair<int, int>> iv;
+      for (const auto& r : rs) {
+        const int lo = horiz ? r.xmin() : r.ymin(), hi = horiz ? r.xmax() : r.ymax();
+        const int clo = horiz ? r.ymin() : r.xmin(), chi = horiz ? r.ymax() : r.xmax();
+        if (c <= clo || c >= chi) continue;
+        const int s = std::max(a, lo), e = std::min(b, hi);
+        if (s < e) iv.emplace_back(s, e);
+      }
+      if (iv.empty()) return 0;
+      std::sort(iv.begin(), iv.end());
+      long len = 0;
+      int cs = iv[0].first, ce = iv[0].second;
+      for (size_t i = 1; i < iv.size(); ++i) {
+        if (iv[i].first > ce) { len += ce - cs; cs = iv[i].first; ce = iv[i].second; }
+        else ce = std::max(ce, iv[i].second);
+      }
+      return len + (ce - cs);
+    }
+    CostType netExtraCost(const Node& p, const Node& n) const
+    {
+      if (p.z() != n.z()) return 0;
+      const int z = n.z();
+      const bool horiz = (p.y() == n.y());
+      const long len = std::abs(n.x() - p.x()) + std::abs(n.y() - p.y());
+      if (len <= 0) return 0;
+      CostType c = 0;
+      if (z < static_cast<int>(_netCapExtra.size())) c += _netCapExtra[z] * len;
+      if (_zoneWeight > 0) {
+        const int at = horiz ? n.y() : n.x();
+        const int a = horiz ? p.x() : p.y(), b = horiz ? n.x() : n.y();
+        if (z < static_cast<int>(_zoneFull.size()) && !_zoneFull[z].empty())
+          c += _zoneWeight * coveredLength(_zoneFull[z], horiz, at, a, b);
+        if (z < static_cast<int>(_zoneHalf.size()) && !_zoneHalf[z].empty())
+          c += 0.5 * _zoneWeight * coveredLength(_zoneHalf[z], horiz, at, a, b);
+      }
+      return c;
+    }
+
     Node* createNode(const int x = 0, const int y = 0, const int z = 0,
         const Node* parent = nullptr, const int fcost = -1, const int tcost = -1, const int pen = 0);
 
@@ -773,6 +822,7 @@ class Router {
           fcost += _guideWeight * guideDeviation(n->x(), n->y(), n->z());
         }
       }
+      if (_hasNetExtra && n->parent()) fcost += netExtraCost(*n->parent(), *n);
       if (n->tgt()) fcost += n->pen();
       n->setFCost(fcost);
       /*CostType bends{0};
@@ -1037,6 +1087,14 @@ class Router {
     int baseWidthX(const int z) const { return (z >= 0 && z < static_cast<int>(_widthx.size())) ? _widthx[z] : 0; }
     int baseWidthY(const int z) const { return (z >= 0 && z < static_cast<int>(_widthy.size())) ? _widthy[z] : 0; }
     int drcSpaceX(const int z) const { return (z >= 0 && z < static_cast<int>(_drcspacex.size())) ? _drcspacex[z] : 0; }
+    // whether cut layer a joins metal b, or cut layer b joins metal a
+    bool viaJoins(const int a, const int b) const
+    {
+      auto joins = [&](const int m, const int v) {
+        return m >= 0 && m < static_cast<int>(_aboveViaLayer.size()) && (_aboveViaLayer[m] == v || _belowViaLayer[m] == v);
+      };
+      return joins(a, b) || joins(b, a);
+    }
     int drcSpaceY(const int z) const { return (z >= 0 && z < static_cast<int>(_drcspacey.size())) ? _drcspacey[z] : 0; }
     int baseSpaceX(const int z) const { return (z >= 0 && z < static_cast<int>(_spacex.size())) ? _spacex[z] : 0; }
     int baseSpaceY(const int z) const { return (z >= 0 && z < static_cast<int>(_spacey.size())) ? _spacey[z] : 0; }
@@ -1291,6 +1349,24 @@ class Router {
     // wire cost, used by the caller to scale the weight into cost units.
     // pitch > 0 switches evalFCost's guide term to per-unit-length mode (see there).
     void setGuide(const Geom::LayerRects& g, const CostType weight, const int pitch = 0);
+    // per-net extra cost (see _netCapExtra); an empty capExtra and a zero weight turn it off
+    void setNetExtraCost(const std::vector<CostType>& capExtra, const std::vector<Geom::Rects>& full,
+                         const std::vector<Geom::Rects>& half, const CostType weight)
+    {
+      _netCapExtra = capExtra; _zoneFull = full; _zoneHalf = half; _zoneWeight = weight;
+      _hasNetExtra = !capExtra.empty() || weight > 0;
+    }
+    void clearNetExtraCost()
+    {
+      _netCapExtra.clear(); _zoneFull.clear(); _zoneHalf.clear(); _zoneWeight = 0; _hasNetExtra = false;
+      _zoneXCoords.clear(); _zoneYCoords.clear();
+    }
+    void addZoneLineX(const int x) { _zoneXCoords.insert(x); }
+    void addZoneLineY(const int y) { _zoneYCoords.insert(y); }
+    double unitC(const int z) const;     // aF/um of layer z (layers.json UnitC), 0 where not given
+    // a metal's cost per unit length before any net's NDR touches it: its UnitR, as CostFn sets it
+    CostType baseRate(const int z) const;
+    int topMetalLayer() const { return _cf.topRoutingLayer(); }
     void clearGuide() { _guide.clear(); _guideByLayer.clear(); _guideAll.clear(); _guideWeight = 0; _guidePitch = 0; _hasGuide = false; }
     bool hasGuide() const { return _hasGuide; }
     CostType guideDeviation(const int x, const int y, const int z) const;

@@ -573,6 +573,25 @@ void Netlist::readNDR(const std::string& ndrfile, const DRC::LayerInfo& lf)
               if (itgw != netiter.end() && itgw->is_number()) {
                 modit->second->setCorridorGuideWeight(*itnetname, static_cast<double>(*itgw));
               }
+              // cap_critical / cap_weight: a per-layer capacitance cost for this net
+              auto itcc = netiter.find("cap_critical");
+              if (itcc != netiter.end() && itcc->is_boolean() && static_cast<bool>(*itcc)) {
+                auto itcw = netiter.find("cap_weight");
+                modit->second->setCapWeight(*itnetname,
+                    (itcw != netiter.end() && itcw->is_number()) ? static_cast<double>(*itcw) : 1.0);
+              }
+              // avoid: aggressor nets as soft obstacles for this net
+              auto itav = netiter.find("avoid");
+              if (itav != netiter.end() && itav->is_array() && !itav->empty()) {
+                std::vector<std::string> names;
+                for (auto& a : *itav) if (a.is_string()) names.push_back(a);
+                auto itad = netiter.find("avoid_distance_um");
+                auto itaw = netiter.find("avoid_weight");
+                const int dist = (itad != netiter.end() && itad->is_number())
+                                 ? static_cast<int>(std::lround(static_cast<double>(*itad) * _uu)) : 0;
+                const double w = (itaw != netiter.end() && itaw->is_number()) ? static_cast<double>(*itaw) : 1.0;
+                modit->second->setAvoid(*itnetname, names, dist, w);
+              }
             }
           }
           it = m.find("do_not_route");

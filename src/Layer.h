@@ -47,6 +47,7 @@ class MetalLayer : public Layer {
     int _e2e, _offset, _minSpace;
     long long _minArea{0};
     Direction _dir;
+    float _unitC{0};      // capacitance to substrate of a width-_width wire, aF/um (layers.json "UnitC")
   public:
     MetalLayer(const std::string& name, const float mur, const float lr, const float ur)
       : Layer(name, mur, lr, ur, LayerType::METAL), _pitch(0), _width(0), _minL(0), _maxL(0), _e2e(0), _offset(0),
@@ -63,6 +64,8 @@ class MetalLayer : public Layer {
     void setMinL(const int l) {_minL = l;}
     long long minArea() const { return _minArea; }
     void setMinArea(const long long a) {_minArea = a;}
+    double unitC() const { return _unitC; }
+    void setUnitC(const double c) { _unitC = static_cast<float>(c); }
     void setMaxL(const int l) {_maxL = l;}
     void setE2E(const int e) {_e2e = e;}
     void setOffset(const int o) {_offset = o;}

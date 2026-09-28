@@ -1,0 +1,133 @@
+{
+ "global_signals": [],
+ "leaves": [
+  {
+   "abstract_name": "CPM1",
+   "bbox": [
+    0,
+    0,
+    32,
+    32
+   ],
+   "concrete_name": "CPM1",
+   "terminals": [
+    {
+     "name": "P",
+     "rect": [
+      0,
+      0,
+      32,
+      32
+     ]
+    }
+   ]
+  },
+  {
+   "abstract_name": "CPM2",
+   "bbox": [
+    0,
+    0,
+    32,
+    32
+   ],
+   "concrete_name": "CPM2",
+   "terminals": [
+    {
+     "name": "P",
+     "rect": [
+      0,
+      0,
+      32,
+      32
+     ]
+    }
+   ]
+  }
+ ],
+ "modules": [
+  {
+   "abstract_name": "COUPLE",
+   "bbox": [
+    0,
+    0,
+    2000,
+    2000
+   ],
+   "concrete_name": "COUPLE_CONC_0",
+   "instances": [
+    {
+     "abstract_template_name": "CPM2",
+     "concrete_template_name": "CPM2",
+     "fa_map": [
+      {
+       "actual": "A",
+       "formal": "P"
+      }
+     ],
+     "instance_name": "I_A0",
+     "transformation": {
+      "oX": 100,
+      "oY": 984,
+      "sX": 1,
+      "sY": 1
+     }
+    },
+    {
+     "abstract_template_name": "CPM2",
+     "concrete_template_name": "CPM2",
+     "fa_map": [
+      {
+       "actual": "A",
+       "formal": "P"
+      }
+     ],
+     "instance_name": "I_A1",
+     "transformation": {
+      "oX": 1868,
+      "oY": 984,
+      "sX": 1,
+      "sY": 1
+     }
+    },
+    {
+     "abstract_template_name": "CPM1",
+     "concrete_template_name": "CPM1",
+     "fa_map": [
+      {
+       "actual": "V",
+       "formal": "P"
+      }
+     ],
+     "instance_name": "I_V0",
+     "transformation": {
+      "oX": 984,
+      "oY": 100,
+      "sX": 1,
+      "sY": 1
+     }
+    },
+    {
+     "abstract_template_name": "CPM1",
+     "concrete_template_name": "CPM1",
+     "fa_map": [
+      {
+       "actual": "V",
+       "formal": "P"
+      }
+     ],
+     "instance_name": "I_V1",
+     "transformation": {
+      "oX": 984,
+      "oY": 1868,
+      "sX": 1,
+      "sY": 1
+     }
+    }
+   ],
+   "parameters": [
+    "A",
+    "V"
+   ]
+  }
+ ]
+}

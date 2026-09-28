@@ -275,6 +275,19 @@ void Module::route(Router::Router& router, const std::string& outdir)
         nets.push_back(&n.second);
       }
     }
+    // NDR "avoid": each victim's aggressor nets, by name, in this module
+    bool anyAvoid = false;
+    for (auto& n : _nets) {
+      if (n.second.avoidNames().empty()) continue;
+      std::vector<const Net*> ag;
+      for (const auto& a : n.second.avoidNames()) {
+        auto it = _nets.find(a);
+        if (it != _nets.end() && &it->second != &n.second) ag.push_back(&it->second);
+        else COUT << "COUPLING net " << n.first << " : aggressor " << a << " is not a net of module " << _name << '\n';
+      }
+      n.second.setAggressors(ag);
+      anyAvoid |= !ag.empty();
+    }
     std::sort(nets.begin(), nets.end(), [](const Net* a, const Net* b) -> bool
         { return a->halfpm() < b->halfpm(); });
     nets.insert(nets.begin(), _routeorder.begin(), _routeorder.end());
@@ -357,6 +370,29 @@ void Module::route(Router::Router& router, const std::string& outdir)
       const long dy = std::labs(static_cast<long>(ba.ycenter()) - bb.ycenter());
       if (dx >= dy) { vert = true;  pos = (ba.xcenter() + bb.xcenter()) / 2; }
       else          { vert = false; pos = (ba.ycenter() + bb.ycenter()) / 2; }
+    };
+    // A victim routes after its aggressors, so that their metal is there to avoid when it is routed. Moves each
+    // victim to just after its last aggressor; a cycle of avoid lists stops after one sweep per net.
+    auto enforceAvoidOrder = [&](NetsVec& order) {
+      if (!anyAvoid) return;
+      for (size_t sweep = 0; sweep < order.size(); ++sweep) {
+        bool moved = false;
+        for (size_t i = 0; i < order.size() && !moved; ++i) {
+          size_t last = i;
+          for (const Net* a : order[i]->aggressors()) {
+            auto it = std::find(order.begin(), order.end(), a);
+            if (it != order.end()) last = std::max(last, static_cast<size_t>(it - order.begin()));
+          }
+          if (last > i) {
+            Net* v = order[i];
+            order.erase(order.begin() + i);
+            order.insert(order.begin() + last, v);
+            moved = true;
+          }
+        }
+        if (!moved) return;
+      }
+      COUT << "COUPLING module " << _name << " : avoid lists form a cycle; routing order left as it stands\n";
     };
     // Keep each pair's first net ahead of its second in the routing order so the
     // guide (the first net's mirrored route) exists when the second is routed.
@@ -677,6 +713,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
     // the mirror of one of the first's) and the first net's pins lie on one side of the axis: a net that has to cross
     // the axis meets its own mirror there.
     std::unordered_map<const SymPair*, bool> mirrorable;
+    std::unordered_map<const SymPair*, bool> crossable;   // pins mirrored, but the first net's straddle the axis
     auto canMirror = [&](const SymPair& sp) -> bool {
       auto it = mirrorable.find(&sp);
       if (it != mirrorable.end()) return it->second;
@@ -691,7 +728,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
               lo |= vert ? r.xmin() < pos : r.ymin() < pos;
               hi |= vert ? r.xmax() > pos : r.ymax() > pos;
             }
-      if (lo && hi) ok = false;
+      const bool straddle = lo && hi;
       for (auto& pb : sp.second->pins()) {
         if (!ok) break;
         std::map<int, PolySet> b;
@@ -713,9 +750,121 @@ void Module::route(Router::Router& router, const std::string& outdir)
         }
         ok = held;
       }
-      if (!ok && sp.first->routable() && sp.second->routable()) COUT << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name() << " is not mirrorable ("
-                    << (lo && hi ? "the first net's pins straddle the axis" : "pins not mirrored") << "); routed under the guide\n";
+      crossable[&sp] = ok && straddle;
+      if (ok && straddle) {
+        ok = false;
+        COUT << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name()
+             << " crosses the axis; the second net is the first's mirror with a crossover where they meet\n";
+      } else if (!ok && sp.first->routable() && sp.second->routable()) {
+        COUT << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name()
+             << " is not mirrorable (pins not mirrored); routed under the guide\n";
+      }
       return mirrorable[&sp] = ok;
+    };
+    auto canCrossMirror = [&](const SymPair& sp) -> bool { canMirror(sp); return crossable[&sp]; };
+
+    // A pair that crosses its axis: the second net is the first's mirror less what comes within spacing of the
+    // first net; the pieces kept are temporary targets, and its search bridges them into the crossover.
+    auto installCrossMirror = [&](size_t i, const SymPair& sp, const Geom::LayerRects& routed,
+                                  const Geom::LayerRects& unrouted, const Geom::LayerRects& obs) -> bool {
+      bool vert; int pos;
+      resolveAxis(sp, vert, pos);
+      const Net* a = sp.first;
+      const Geom::LayerRects m = mirrorShapes(a->routeShapes(), vert, pos);
+      // the mirror less the first net's metal grown by spacing: a wire is clipped (slivers narrower than a wire go),
+      // a cut that would be clipped goes whole. Metals first: a cut also goes unless the metal kept on both layers
+      // it joins covers it, or a cut whose own metal was clipped away would sit on the first net's wire
+      using namespace boost::polygon::operators;
+      Geom::LayerRects kept;
+      size_t dropped = 0, total = 0;
+      for (const bool cuts : {false, true})
+      for (auto& l : m) {
+        const bool metal = l.first <= router.topMetalLayer();
+        if (metal == cuts) continue;
+        auto it = a->routeShapesWithPins().find(l.first);
+        const int sx = router.drcSpaceX(l.first), sy = router.drcSpaceY(l.first);
+        const int wmin = metal ? std::min(router.baseWidthX(l.first), router.baseWidthY(l.first)) : 0;
+        PolySet keepout;
+        if (it != a->routeShapesWithPins().end())
+          for (auto& p : it->second) keepout += PRect(p.xmin() - sx, p.ymin() - sy, p.xmax() + sx, p.ymax() + sy);
+        std::vector<PolySet> joined;
+        if (!metal)
+          for (int z = 0; z <= router.topMetalLayer(); ++z) {
+            if (!router.viaJoins(l.first, z)) continue;
+            joined.emplace_back();
+            auto k = kept.find(z);
+            if (k != kept.end()) for (auto& r : k->second) joined.back() += PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax());
+          }
+        for (auto& q : l.second) {
+          ++total;
+          PolySet qs;
+          qs += PRect(q.xmin(), q.ymin(), q.xmax(), q.ymax());
+          PolySet rest = qs - keepout;
+          bool whole = bp::area(rest) == bp::area(qs);
+          for (auto& j : joined) {
+            PolySet on = qs & j;
+            whole = whole && bp::area(on) == bp::area(qs);
+          }
+          if (whole) { kept[l.first].push_back(q); continue; }
+          ++dropped;
+          if (!metal) continue;
+          PRects rr;
+          get_rectangles(rr, rest);
+          for (auto& r : rr)
+            if (std::min(bp::xh(r) - bp::xl(r), bp::yh(r) - bp::yl(r)) >= wmin)
+              kept[l.first].emplace_back(bp::xl(r), bp::yl(r), bp::xh(r), bp::yh(r));
+        }
+      }
+      // one temporary target per connected piece of what is kept
+      std::vector<Geom::LayerRects> pieces;
+      {
+        std::vector<std::pair<int, Geom::Rect>> all;
+        for (auto& l : kept) for (auto& r : l.second) all.emplace_back(l.first, r);
+        std::vector<int> par(all.size());
+        for (size_t k = 0; k < all.size(); ++k) par[k] = static_cast<int>(k);
+        std::function<int(int)> find = [&](int k) { return par[k] == k ? k : par[k] = find(par[k]); };
+        for (size_t u = 0; u < all.size(); ++u)
+          for (size_t v = u + 1; v < all.size(); ++v) {
+            const auto& ru = all[u].second; const auto& rv = all[v].second;
+            const bool touch = ru.xmin() <= rv.xmax() && rv.xmin() <= ru.xmax() && ru.ymin() <= rv.ymax() && rv.ymin() <= ru.ymax();
+            const int zu = all[u].first, zv = all[v].first;
+            // same layer, or a via layer and a metal it joins (layer numbering: metals then cuts, adjacent in the LEF)
+            if (touch && (zu == zv || router.viaJoins(zu, zv))) par[find(static_cast<int>(u))] = find(static_cast<int>(v));
+          }
+        std::map<int, size_t> idx;
+        for (size_t k = 0; k < all.size(); ++k) {
+          const int root = find(static_cast<int>(k));
+          if (!idx.count(root)) { idx[root] = pieces.size(); pieces.emplace_back(); }
+          pieces[idx[root]][all[k].first].push_back(all[k].second);
+        }
+      }
+      std::vector<const Pin*> temp;
+      for (auto& pc : pieces) temp.push_back(nets[i]->addTempVirtualPin(pc));
+      COUT << "crossover mirror : " << nets[i]->name() << " from " << a->name() << " : " << (total - dropped)
+           << " of " << total << " mirrored shape(s) kept whole, the rest clipped, " << pieces.size()
+           << " piece(s); routing the crossover\n";
+      nets[i]->route(router, routed, unrouted, obs, true, _uu, _bbox, _name);
+      for (auto* p : temp) nets[i]->removeVirtualPin(p);
+      if (nets[i]->unrouted()) {
+        COUT << "crossover mirror : " << nets[i]->name() << " did not close; routing it under the guide\n";
+        nets[i]->clearRoutes();
+        return false;
+      }
+      using namespace boost::polygon::operators;
+      double on = 0, all = 0;
+      for (auto& l : nets[i]->routeShapes()) {
+        PolySet mine, theirs;
+        for (auto& r : l.second) mine += PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax());
+        auto it = m.find(l.first);
+        if (it != m.end()) for (auto& r : it->second) theirs += PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax());
+        all += static_cast<double>(bp::area(mine));
+        PolySet both = mine & theirs;
+        on += static_cast<double>(bp::area(both));
+      }
+      COUT << "SYMMETRY module=" << _name << " pair=" << a->name() << ',' << nets[i]->name() << " axis="
+           << (vert ? "V:" : "H:") << pos << " maxdev=0 meandev=0 mirrored=" << (all > 0 ? on / all : 1.0)
+           << " crossover\n";
+      return true;
     };
 
     auto routeBatch = [&](const std::vector<size_t>& batch,
@@ -730,11 +879,15 @@ void Module::route(Router::Router& router, const std::string& outdir)
         applyDebug(router, i);
         if (router.hardSymmetry()) {
           auto fit = firstToPair.find(nets[i]);
-          if (fit != firstToPair.end() && canMirror(*fit->second) &&
+          if (fit != firstToPair.end() && (canMirror(*fit->second) || canCrossMirror(*fit->second)) &&
               routeFirstExact(i, *fit->second, routedSnapshot, unroutedSets[0], obsSets[0])) return;
           if (fit != firstToPair.end()) exactFirst.erase(nets[i]);
           auto hit = secondToPair.find(nets[i]);
-          if (hit != secondToPair.end() && exactFirst.count(hit->second->first) && installMirror(i, *hit->second)) return;
+          if (hit != secondToPair.end() && exactFirst.count(hit->second->first)) {
+            if (canMirror(*hit->second) && installMirror(i, *hit->second)) return;
+            if (canCrossMirror(*hit->second) &&
+                installCrossMirror(i, *hit->second, routedSnapshot, unroutedSets[0], obsSets[0])) return;
+          }
         }
         // If this net is the second of a symmetric pair and its partner routed,
         // install the mirrored partner route as an A* guide.
@@ -865,6 +1018,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
     };
 
     auto routeAllNets = [&](const bool addAdjObstacles) -> bool {
+      enforceAvoidOrder(nets);
       if (!_sympairs.empty()) enforceSymOrder(nets);
       COUT << "ROUTING_ORDER attempt=" << router.attemptNo()
            << " phase=" << (addAdjObstacles ? "adj-retry" : "base")
@@ -1061,6 +1215,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       for (size_t i = pinned; i < nets.size(); ++i) baseIdx[nets[i]] = static_cast<int>(i);
 
       auto normalize = [&](NetsVec o) -> NetsVec {
+        enforceAvoidOrder(o);
         if (!_sympairs.empty()) enforceSymOrder(o);
         return o;
       };

@@ -476,6 +476,7 @@ Router::Router(const DRC::LayerInfo& lf) : _cf{lf}, _sol{nullptr}, _minLayer{INT
              << (mlayer->width() + mlayer->minSpace()) << ")\n";
       }
       _minarea.push_back(mlayer->minArea());
+      if (mlayer->unitC() > 0) COUT << "layer capacitance : " << mlayer->name() << ' ' << mlayer->unitC() << " aF/um\n";
       COUT << "layer : " << i << " width : " << _widthx.back() << " space : " << _spacex.back() << " v : " << _cf.isVert(i) << " h : " << _cf.isHor(i);
       if (_minarea.back() > 0) COUT << " minArea : " << _minarea.back();
       COUT << '\n';
@@ -537,6 +538,20 @@ void Router::setGuide(const Geom::LayerRects& g, const CostType weight, const in
   }
   _guideWeight = weight;
   _hasGuide = (weight > 0 && !_guideAll.empty());
+}
+
+double Router::unitC(const int z) const
+{
+  auto& layers = _lf.layers();
+  if (z < 0 || z >= static_cast<int>(layers.size()) || !layers[z]->isMetal()) return 0;
+  return static_cast<const DRC::MetalLayer*>(layers[z])->unitC();
+}
+
+CostType Router::baseRate(const int z) const
+{
+  auto& layers = _lf.layers();
+  if (z < 0 || z >= static_cast<int>(layers.size()) || !layers[z]->isMetal()) return baseUnitCost();
+  return std::max(1, static_cast<int>(layers[z]->meanR()));
 }
 
 CostType Router::baseUnitCost() const
@@ -1780,6 +1795,9 @@ void Router::generateHananGrid()
     xcoords.insert(_seedXCoords.begin(), _seedXCoords.end());
     ycoords.insert(_seedYCoords.begin(), _seedYCoords.end());
   }
+  // a coupling zone's boundary is where the cost of sliding a run changes slope: it must be a grid line
+  xcoords.insert(_zoneXCoords.begin(), _zoneXCoords.end());
+  ycoords.insert(_zoneYCoords.begin(), _zoneYCoords.end());
   if (_padHaloLines) {
     // -padhalo: grid lines where a via pad, not just a wire, clears an obstacle
     for (auto z = _minLayer; z <= _maxLayer; ++z) {
@@ -1896,6 +1914,7 @@ void Router::generateHananGrid()
             for (size_t k = i; k <= j; ++k) {
               const int x = c[k];
               if (k == i || k == j || pinpoints.count(x) || onPin(x) ||
+                  (axis == 0 ? _zoneXCoords : _zoneYCoords).count(x) ||
                   last == INT_MIN || x - last >= keepapart) {
                 kept.insert(x);
                 last = x;
@@ -1914,6 +1933,16 @@ void Router::generateHananGrid()
         coords.swap(kept);
       }
     }
+  }
+  if (!_zoneXCoords.empty() || !_zoneYCoords.empty()) {
+    // zone lines inside the search box that made it into the grid (the corridor prune may drop lines outside it)
+    size_t nx = 0, ny = 0, inx = 0, iny = 0;
+    for (const int x : _zoneXCoords)
+      if (x >= _bbox.xmin() && x <= _bbox.xmax()) { ++nx; inx += xcoords.count(x); }
+    for (const int y : _zoneYCoords)
+      if (y >= _bbox.ymin() && y <= _bbox.ymax()) { ++ny; iny += ycoords.count(y); }
+    COUT << "COUPLING grid " << _name << " : " << inx << " of " << nx << " zone x-line(s) and " << iny << " of " << ny
+         << " zone y-line(s) in the search box are grid lines\n";
   }
   for (auto& l : _tobstacles) {
     if (l.first > _maxLayer) continue;

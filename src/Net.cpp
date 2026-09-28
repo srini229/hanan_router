@@ -15,6 +15,39 @@ static const int RSMT_WALL_OVERLAP = RSMT_EDGE_WIDTH * 8;
 
 namespace Placement {
 
+namespace {
+// filled only for nets whose NDR sets cap_critical or avoid; an empty map allocates nothing
+std::map<const Net*, NetCoupling>& couplings()
+{
+  static std::map<const Net*, NetCoupling> m;
+  return m;
+}
+const NetCoupling& couplingOf(const Net* n)
+{
+  static const NetCoupling none;
+  auto& m = couplings();
+  auto it = m.find(n);
+  return it == m.end() ? none : it->second;
+}
+}
+
+void Net::setCapWeight(const double w) { couplings()[this].capWeight = w; }
+double Net::capWeight() const { return couplingOf(this).capWeight; }
+void Net::setAvoid(const std::vector<std::string>& names, const int dist, const double weight)
+{
+  auto& c = couplings()[this];
+  c.avoidNames = names; c.avoidDist = dist; c.avoidWeight = weight;
+}
+const std::vector<std::string>& Net::avoidNames() const { return couplingOf(this).avoidNames; }
+void Net::setAggressors(const std::vector<const Net*>& a)
+{
+  if (a.empty() && !couplings().count(this)) return;
+  couplings()[this].aggressors = a;
+}
+const std::vector<const Net*>& Net::aggressors() const { return couplingOf(this).aggressors; }
+int Net::avoidDist() const { return couplingOf(this).avoidDist; }
+double Net::avoidWeight() const { return couplingOf(this).avoidWeight; }
+
 PortPairs Net::reorderPorts() const
 {
   PortCVec ports;
@@ -499,6 +532,74 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
       }
     }
 
+    // NDR cap_critical / avoid: an extra cost per unit length, the same for every connection of this net
+    std::vector<Router::CostType> capExtra;
+    std::vector<Geom::Rects> zoneFull, zoneHalf;
+    Router::CostType zoneWeight = 0;
+    std::set<int> zoneSeedX, zoneSeedY;
+    {
+      const int nz = router.maxLayer() + 1, lo = router.minLayer(), top = router.topMetalLayer();
+      const Router::CostType m1rate = router.baseRate(lo);
+      if (capWeight() > 0) {
+        const double cref = router.unitC(lo);
+        if (cref > 0) {
+          capExtra.assign(nz, 0);
+          COUT << "CAPCOST net " << _name << " : weight " << capWeight() << " x " << m1rate << " per unit length x C_z/C_"
+               << lo << " :";
+          for (int z = lo; z < nz; ++z) {
+            capExtra[z] = capWeight() * m1rate * router.unitC(z) / cref;
+            COUT << ' ' << z << ':' << capExtra[z];
+          }
+          COUT << '\n';
+        } else {
+          COUT << "CAPCOST net " << _name << " : layer " << lo << " has no UnitC; the capacitance term is off\n";
+        }
+      }
+      if (avoidWeight() > 0 && !aggressors().empty()) {
+        zoneFull.assign(nz, Geom::Rects()); zoneHalf.assign(nz, Geom::Rects());
+        zoneWeight = avoidWeight() * m1rate;
+        auto grown = [](const Geom::Rect& r, const int d) {
+          return Geom::Rect(r.xmin() - d, r.ymin() - d, r.xmax() + d, r.ymax() + d);
+        };
+        auto half = [&](const int z) { return std::max(router.baseWidthX(z), router.baseWidthY(z)) / 2; };
+        size_t nfull = 0, nhalf = 0;
+        std::string names;
+        for (const Net* a : aggressors()) {
+          names += (names.empty() ? "" : ",") + a->name();
+          for (const auto& l : a->routeShapesWithPins()) {
+            const int z = l.first;
+            if (z > top) continue;                      // via layers and anything above the metals
+            for (const auto& r : l.second) {
+              if (z >= lo && z < nz) {
+                const int d = (avoidDist() > 0 ? avoidDist() : 2 * std::max(router.baseSpaceX(z), router.baseSpaceY(z)));
+                zoneFull[z].push_back(grown(r, d + half(z))); ++nfull;
+              }
+              for (const int zz : {z - 1, z + 1}) {
+                if (zz < lo || zz >= nz) continue;
+                zoneHalf[zz].push_back(grown(r, half(zz))); ++nhalf;
+              }
+            }
+          }
+        }
+        for (const auto* zs : {&zoneFull, &zoneHalf})
+          for (const auto& rs : *zs)
+            for (const auto& r : rs) {
+              zoneSeedX.insert(r.xmin()); zoneSeedX.insert(r.xmax());
+              zoneSeedY.insert(r.ymin()); zoneSeedY.insert(r.ymax());
+            }
+        COUT << "COUPLING net " << _name << " : avoid " << names << " : " << nfull << " zone(s) at weight "
+             << zoneWeight << ", " << nhalf << " at half weight on adjacent layers, " << zoneSeedX.size() << " x "
+             << zoneSeedY.size() << " grid line(s) added\n";
+      }
+    }
+    // installed after each clearObstacles(true), which also drops the seeds
+    auto installNetExtra = [&]() {
+      if (capExtra.empty() && zoneWeight <= 0) return;
+      router.setNetExtraCost(capExtra, zoneFull, zoneHalf, zoneWeight);
+      for (const int x : zoneSeedX) router.addZoneLineX(x);
+      for (const int y : zoneSeedY) router.addZoneLineY(y);
+    };
+
     for (auto& pp : ppairs) {
       const auto& port1 = pp.first;
       const auto& port2 = pp.second;
@@ -605,6 +706,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
       }
       router.addObstacles(keepout, true, true);
       seedCorridorGrid(_corridor);
+      installNetExtra();
       auto sol = router.findSol();
       if (!router.lastSolutionFound() && !keepout.empty()) {
         // widen the corridor a few times before dropping it
@@ -625,6 +727,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
           router.addObstacles(samenetobst, true);
           if (!ko.empty()) router.addObstacles(ko, true, true);
           seedCorridorGrid(bands);
+          installNetExtra();
           return router.findSol();
         };
         // per net: corridor_pitch may override the base
@@ -709,6 +812,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         }
       }
       router.clearObstacles(true);
+      router.clearNetExtraCost();
     }
   }
   if (corridorGuided) router.clearGuide();

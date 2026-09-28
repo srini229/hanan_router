@@ -93,12 +93,29 @@ class Pin {
       _ports.back()->copyRects(lr);
     }
 };
+// A net's pins in name order (the address only breaks ties): the order they are visited in decides which pin pairs
+// are routed first, and it must not depend on where the allocator happened to put them.
+struct PinLess {
+  bool operator()(const Pin* a, const Pin* b) const
+  { return a->name() != b->name() ? a->name() < b->name() : a < b; }
+};
+typedef std::set<const Pin*, PinLess> PinSet;
 typedef std::map<std::string, Pin*> Pins;
+
+// NDR cap_critical / avoid settings of a net (README, "Capacitance and coupling cost"), kept in a table beside the
+// nets so that a net without them costs nothing.
+struct NetCoupling {
+  double capWeight{0};
+  std::vector<std::string> avoidNames;
+  std::vector<const class Net*> aggressors;
+  int avoidDist{0};
+  double avoidWeight{0};
+};
 
 class Net {
   private:
     std::string _name;
-    std::set<const Pin*> _pins, _vpins;
+    PinSet _pins, _vpins;
     Geom::LayerRects _routeshapeswithpins, _routeshapes, _obstacles;
     Router::Vias _vias;
     Geom::Rect _bbox;
@@ -134,10 +151,22 @@ class Net {
       for (auto& vp : _vpins) delete vp;
       _vpins.clear();
     }
-    const std::set<const Pin*>& pins() const { return _pins; }
-    const std::set<const Pin*>& virtualpins() const { return _vpins; }
+    const PinSet& pins() const { return _pins; }
+    const PinSet& virtualpins() const { return _vpins; }
     void addPin(const Pin* p) { _pins.insert(p); }
     void clearPins() { _pins.clear(); }
+    // a virtual pin for one routing call (the kept pieces of a symmetric partner's mirror); removeVirtualPin drops it
+    const Pin* addTempVirtualPin(const Geom::LayerRects& r)
+    {
+      Pin *npin = new Pin(_name + "_mp_" + std::to_string(_vpins.size()), true);
+      npin->copyRects(r);
+      _vpins.insert(npin);
+      return npin;
+    }
+    void removeVirtualPin(const Pin* p)
+    {
+      if (_vpins.erase(p)) delete p;
+    }
     void addVirtualPin(const Geom::LayerRects& r)
     {
       Pin *npin = new Pin(_name + "_vp_" + std::to_string(_vpins.size()), true);
@@ -258,6 +287,15 @@ class Net {
     int corridorPitch() const { return _corridorPitch; }
     void setCorridorGuideWeight(const double w) { _corridorGuideWeight = w; }
     double corridorGuideWeight() const { return _corridorGuideWeight; }
+    // NDR cap_critical/avoid settings (see NetCoupling); kept outside Net so that a net without them costs nothing
+    void setCapWeight(const double w);
+    double capWeight() const;
+    void setAvoid(const std::vector<std::string>& names, const int dist, const double weight);
+    const std::vector<std::string>& avoidNames() const;
+    void setAggressors(const std::vector<const Net*>& a);
+    const std::vector<const Net*>& aggressors() const;
+    int avoidDist() const;
+    double avoidWeight() const;
     void clearPrefLayer() { _preflayers.clear(); }
     void exclude() { _exclude = 1; }
     void allowDetour() { _detour = 1; }
@@ -510,6 +548,16 @@ class Module {
     {
       auto n = net(netName);
       if (n) n->setCorridorPitch(p);
+    }
+    void setCapWeight(const std::string& netName, const double w)
+    {
+      auto n = net(netName);
+      if (n) n->setCapWeight(w);
+    }
+    void setAvoid(const std::string& netName, const std::vector<std::string>& names, const int dist, const double w)
+    {
+      auto n = net(netName);
+      if (n) n->setAvoid(names, dist, w);
     }
     void setCorridorGuideWeight(const std::string& netName, const double w)
     {
