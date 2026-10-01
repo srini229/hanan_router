@@ -38,7 +38,7 @@
 # real logic lives in klayout_autocomplete.py (tested headlessly,
 # hanan_router/test/test_klayout_gui_complete.py).
 
-import os, shutil, sys, tempfile
+import importlib, os, shutil, sys, tempfile
 import pya
 from pya import Qt, QDialog, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit
 
@@ -80,6 +80,15 @@ if bindir and bindir not in sys.path:
     sys.path.append(bindir)
 try:
     import klayout_autocomplete as ka
+    # KLayout keeps one Python interpreter alive for the whole application
+    # session, and sfp_place.tcl deliberately reuses one long-running
+    # KLayout process across every xschem save -- so a plain `import` here
+    # would silently keep using whatever version of this module was loaded
+    # the very first time this macro ran in this session, even after the
+    # .py file on disk has since been fixed. Force a reload every run so
+    # editing klayout_autocomplete.py always takes effect on the next click,
+    # with no KLayout restart required.
+    importlib.reload(ka)
 except ImportError:
     ka = None
 

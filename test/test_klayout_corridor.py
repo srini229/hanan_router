@@ -180,7 +180,7 @@ class MacroRouterLookup(unittest.TestCase):
     def lookup(self, env):
         code = self.body(self.MACROS[0])
         block = code[code.index("def _find_router"):code.index("LAYERS_JSON = os.environ")]
-        prog = "import os, shutil, sys\n" + block + "\nprint(router_bin, bindir, ka is not None)"
+        prog = "import importlib, os, shutil, sys\n" + block + "\nprint(router_bin, bindir, ka is not None)"
         r = subprocess.run([sys.executable, "-c", prog], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.split()

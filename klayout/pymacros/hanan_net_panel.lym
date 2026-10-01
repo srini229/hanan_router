@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<klayout-macro>
+ <description>Nets Panel</description>
+ <version/>
+ <category>pymacros</category>
+ <prolog/>
+ <epilog/>
+ <doc/>
+ <autorun>false</autorun>
+ <autorun-early>false</autorun-early>
+ <shortcut>Ctrl+Shift+N</shortcut>
+ <show-in-menu>true</show-in-menu>
+ <group-name>Sky130</group-name>
+ <menu-path>Sky130>end("Sky130").end</menu-path>
+ <interpreter>python</interpreter>
+ <dsl-interpreter-name/>
+ <text><![CDATA[
+
+# A non-modal list of every labelled net in the open layout. Selecting nets
+# highlights them in the view; the buttons zoom to them or rip up the wires
+# the router painted for them.
+#
+# Tracing is KLayout's own NetTracer, seeded at every label of the net with
+# a connectivity built from layers.json's via stacks (ka.trace_nets, tested
+# headlessly in hanan_router/test/test_klayout_net_panel.py). A net whose
+# labels land on more than one connected piece is listed as broken with its
+# fragment count -- what Route Net / Route All Nets would join.
+#
+# "Rip up routed wires" removes only shapes Route Net / Route All Nets
+# painted for that net (they carry its name as GDS property
+# ka.ROUTE_NET_PROP): device pins, hand-drawn metal and power-grid straps
+# are never touched. It is one Edit > Undo step, like routing itself.
+
+import importlib, os, shutil, sys
+import pya
+from pya import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
+                 QPushButton, QAbstractItemView)
+
+TITLE = "Nets"
+MAX_MARKERS = 4000   # merged polygons per highlight; a view with more stalls
+
+
+def _find_router():
+    exe = shutil.which("hanan_router")
+    if exe:
+        return os.path.realpath(exe)
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    if d:
+        cand = os.path.join(d, "hanan_router")
+        if os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _find_bindir(router_bin):
+    cands = []
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    if d:
+        cands += [os.path.join(d, "bin"), d]
+    if router_bin:
+        rd = os.path.dirname(router_bin)
+        cands += [os.path.join(rd, "bin"), rd]
+    for c in cands:
+        if os.path.isfile(os.path.join(c, "klayout_autocomplete.py")):
+            return c
+    return None
+
+
+bindir = _find_bindir(_find_router())
+if bindir and bindir not in sys.path:
+    sys.path.append(bindir)
+try:
+    import klayout_autocomplete as ka
+    importlib.reload(ka)   # see hanan_complete_net.lym: one interpreter per KLayout session
+except ImportError:
+    ka = None
+
+LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
+    "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
+
+
+class NetPanel(QDialog):
+    def __init__(self, parent, view):
+        QDialog.__init__(self, parent)
+        self.view = view
+        self.markers = []
+        self.nets = {}
+        self.names = []
+        self.setWindowTitle(TITLE)
+        self.setModal(False)
+
+        lay = QVBoxLayout()
+        self.summary = QLabel("")
+        lay.addWidget(self.summary)
+        self.list = QListWidget()
+        self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.list.itemSelectionChanged(lambda: self.highlight())
+        self.list.itemDoubleClicked(lambda item: self.zoom())
+        lay.addWidget(self.list)
+
+        row = QHBoxLayout()
+        for text, fn in (("Refresh", self.refresh), ("Zoom to", self.zoom),
+                         ("Rip up routed wires", self.rip_up), ("Close", self.close)):
+            b = QPushButton(text)
+            b.clicked(lambda checked=False, fn=fn: fn())
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.setLayout(lay)
+        self.finished(lambda result: self.clear_markers())
+        self.resize(360, 420)
+        if parent is not None:   # along the right edge, clear of the drawing
+            g = parent.geometry
+            right = g.x + g.width
+            try:                 # a main window wider than the screen
+                s = pya.QApplication.desktop().availableGeometry(parent)
+                right = min(right, s.x + s.width)
+            except Exception:
+                pass
+            self.move(right - 380, g.y + 140)
+        self.refresh()
+
+    # -- data -------------------------------------------------------------
+    def cellview(self):
+        cv = self.view.active_cellview()
+        return cv if cv is not None and cv.is_valid() else None
+
+    def refresh(self):
+        self.clear_markers()
+        self.list.clear()
+        cv = self.cellview()
+        self.nets = ka.trace_nets(cv.layout(), cv.cell, LAYERS_JSON) if cv else {}
+        # broken nets first, then by name
+        self.names = sorted(self.nets, key=lambda n: (self.nets[n]["fragments"] < 2, n))
+        broken = 0
+        for n in self.names:
+            k = self.nets[n]["fragments"]
+            broken += k > 1
+            # addItem, not QListWidgetItem(text, list): in KLayout's Qt
+            # binding the latter never shows up in the list
+            self.list.addItem(f"{n}   ({k} fragments -- broken)" if k > 1 else n)
+        self.summary.setText(f"{len(self.names)} nets, {broken} broken"
+                             + (f"   [{cv.cell.name}]" if cv else "   [no layout]"))
+
+    def selected(self):
+        return [self.names[self.list.row(it)] for it in self.list.selectedItems()]
+
+    # -- view -------------------------------------------------------------
+    def clear_markers(self):
+        for m in self.markers:
+            m._destroy()
+        self.markers = []
+
+    def highlight(self):
+        self.clear_markers()
+        cv = self.cellview()
+        if cv is None:
+            return
+        dbu = cv.layout().dbu
+        region = pya.Region()
+        for n in self.selected():
+            for _li, p in self.nets[n]["polygons"]:
+                region.insert(p)
+        for p in region.merged().each():
+            if len(self.markers) >= MAX_MARKERS:
+                break
+            m = pya.Marker(self.view)
+            m.set(p.to_dtype(dbu))
+            m.color = 0xff00ff
+            m.frame_color = 0xff00ff
+            m.dither_pattern = 2
+            m.line_width = 2
+            self.markers.append(m)
+
+    def zoom(self):
+        cv = self.cellview()
+        box = pya.Box()
+        for n in self.selected():
+            for _li, p in self.nets[n]["polygons"]:
+                box += p.bbox()
+        if cv is not None and not box.empty():
+            self.view.zoom_box(box.to_dtype(cv.layout().dbu).enlarged(1.0, 1.0))
+
+    def rip_up(self):
+        cv = self.cellview()
+        nets = self.selected()
+        if cv is None or not nets:
+            return
+        if not pya.Application.instance().is_editable():
+            pya.MessageBox.warning(TITLE, "The layout is open in viewer (read-only) mode; "
+                                   "switch to editor mode first.", pya.MessageBox.Ok)
+            return
+        self.view.transaction("rip up " + ", ".join(nets))
+        try:
+            removed = sum(ka.rip_up_net(cv.layout(), cv.cell, n) for n in nets)
+        finally:
+            self.view.commit()
+        self.refresh()
+        pya.MainWindow.instance().message(
+            f"Ripped up {removed} routed shape(s) of {', '.join(nets)}"
+            + ("" if removed else " -- none found: only wires painted by Route Net / "
+               "Route All Nets (after this feature landed) carry a net tag"), 8000)
+
+
+mw = pya.Application.instance().main_window()
+view = pya.LayoutView.current()
+if ka is None:
+    pya.MessageBox.warning(TITLE, "klayout_autocomplete.py not found: set $HANAN_ROUTER_DIR "
+                           "to the hanan_router checkout.", pya.MessageBox.Ok)
+elif not os.path.isfile(LAYERS_JSON):
+    pya.MessageBox.warning(TITLE, f"layers.json not found at {LAYERS_JSON} -- set "
+                           "$HANAN_LAYERS_JSON.", pya.MessageBox.Ok)
+elif view is None:
+    pya.MessageBox.warning(TITLE, "No layout is open.", pya.MessageBox.Ok)
+else:
+    app = pya.Application.instance()
+    old = getattr(app, "_arjita_net_panel", None)
+    if old is not None:
+        try:
+            old.clear_markers()
+            old.close()
+        except Exception:
+            pass
+    # Held on the application object so it isn't garbage-collected the
+    # moment this macro's script finishes.
+    app._arjita_net_panel = NetPanel(mw, view)
+    app._arjita_net_panel.show()
+]]></text>
+</klayout-macro>

@@ -1,0 +1,364 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<klayout-macro>
+ <description>Generate Power Grid</description>
+ <version/>
+ <category>pymacros</category>
+ <prolog/>
+ <epilog/>
+ <doc/>
+ <autorun>false</autorun>
+ <autorun-early>false</autorun-early>
+ <shortcut/>
+ <show-in-menu>true</show-in-menu>
+ <group-name>Sky130</group-name>
+ <menu-path>Sky130>end("Sky130").end</menu-path>
+ <interpreter>python</interpreter>
+ <dsl-interpreter-name/>
+ <text><![CDATA[
+
+# Build a strap-mesh power grid for the nets the schematic marked with
+# `pwr_grid=1` on their own net label (xschem side: sfp_place.tcl's
+# sfp_write_pwr_grid_json), and drop it straight into the live layout.
+#
+# All the strap-layout logic (pitch/width from layers.json, carving around
+# existing metal, via stitching at crossings, stranded-piece removal)
+# already exists and is tested in hanan_router/bin/gen_pwr_grid.py. This
+# macro imports it as a Python module and calls its functions directly
+# (straps/carve/stitch/single_mesh), rather than shelling out to its CLI:
+# the CLI's own --avoid/-p flags need a LEF and hanan_router's native
+# placement.json to tell carve() what existing metal to avoid, but this
+# live session already has that same information as plain pya.Region
+# shapes -- reading it straight off the live cell is simpler than
+# synthesizing a LEF+placement.json just to hand back to the CLI, and
+# skipping carve() entirely (an earlier version of this macro did, using
+# -g/-o and a before/after GDS diff) left new strap fragments touching
+# existing pins with no DRC clearance at all -- confirmed empirically as a
+# real short between every net on the block.
+#
+# The straps come back labelled with the real net name, so "Complete All
+# Nets" / "Complete Net" treat the grid as just another island of that net
+# -- no change needed to klayout_autocomplete.py at all.
+
+import json, os, shutil, sys
+import pya
+from pya import Qt, QDialog, QDialogButtonBox, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit
+
+DEFAULT_STRIDE = "4"
+# 1.0 (bare minimum layer width) leaves no room for a via's own cut plus its
+# enclosure margin at a strap crossing -- stitch() then silently skips every
+# crossing (confirmed empirically: at widen=1.0 every crossing here comes out
+# ~10x10nm against a via that needs 150x150nm plus 65nm enclosure on a side),
+# leaving each layer's straps floating, unconnected to each other. 3.0 is
+# comfortably wide enough on every metal in this PDK's via table.
+DEFAULT_WIDEN = "3.0"
+
+
+def _find_router():
+    """hanan_router from $PATH, else $HANAN_ROUTER_DIR/hanan_router."""
+    exe = shutil.which("hanan_router")
+    if exe:
+        return os.path.realpath(exe)
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    if d:
+        cand = os.path.join(d, "hanan_router")
+        if os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _find_bindir(router_bin):
+    """Directory holding gen_pwr_grid.py: $HANAN_ROUTER_DIR/bin, or next to
+    the router binary (repo root -> bin/, or an install dir)."""
+    cands = []
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    if d:
+        cands += [os.path.join(d, "bin"), d]
+    if router_bin:
+        rd = os.path.dirname(router_bin)
+        cands += [os.path.join(rd, "bin"), rd]
+    for c in cands:
+        if os.path.isfile(os.path.join(c, "gen_pwr_grid.py")):
+            return c
+    return None
+
+
+router_bin = _find_router()
+bindir = _find_bindir(router_bin)
+if bindir and bindir not in sys.path:
+    sys.path.append(bindir)
+try:
+    import gen_pwr_grid as gpg
+except ImportError:
+    gpg = None
+
+LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
+    "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
+
+
+class PwrGridDialog(QDialog):
+    """Confirms the net list and lets the strap stride/widen/layer range be
+    set before a run that adds metal across the whole block -- same
+    QDialog/QLineEdit/QDialogButtonBox pattern as the other sfp macros."""
+
+    def __init__(self, parent, nets, default_bottom, default_top):
+        QDialog.__init__(self)
+        self.parent = parent
+        self.setWindowTitle("Generate Power Grid")
+        if parent is not None:
+            self.move(parent.geometry.center())
+
+        layout = QVBoxLayout()
+        layout.addWidget(QLabel(f"Grid for: {', '.join(nets)}"))
+
+        stride_row = QHBoxLayout()
+        stride_row.addWidget(QLabel("Stride (tracks per strap, comma list bottom-up):"))
+        self.stride_edit = QLineEdit(DEFAULT_STRIDE)
+        stride_row.addWidget(self.stride_edit)
+        layout.addLayout(stride_row)
+
+        widen_row = QHBoxLayout()
+        widen_row.addWidget(QLabel("Widen (strap width x layer width):"))
+        self.widen_edit = QLineEdit(DEFAULT_WIDEN)
+        widen_row.addWidget(self.widen_edit)
+        layout.addLayout(widen_row)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.addWidget(QLabel("Bottom grid layer:"))
+        self.bottom_edit = QLineEdit(default_bottom or "")
+        bottom_row.addWidget(self.bottom_edit)
+        layout.addLayout(bottom_row)
+
+        top_row = QHBoxLayout()
+        top_row.addWidget(QLabel("Top grid layer:"))
+        self.top_edit = QLineEdit(default_top or "")
+        top_row.addWidget(self.top_edit)
+        layout.addLayout(top_row)
+
+        self.buttonBox = QDialogButtonBox(self)
+        self.ok = self.buttonBox.addButton(QDialogButtonBox.Ok)
+        self.cancel = self.buttonBox.addButton(QDialogButtonBox.Cancel)
+        self.ok.clicked(lambda button: self.accept())
+        self.cancel.clicked(lambda button: self.reject())
+        layout.addWidget(self.buttonBox)
+        self.setLayout(layout)
+
+    def strides(self):
+        txt = self.stride_edit.text.strip() or DEFAULT_STRIDE
+        try:
+            return [int(x) for x in txt.split(",") if x.strip()] or [1]
+        except ValueError:
+            return [1]
+
+    def widen(self):
+        try:
+            return float(self.widen_edit.text.strip() or DEFAULT_WIDEN)
+        except ValueError:
+            return 1.0
+
+    def bottom(self):
+        return self.bottom_edit.text.strip() or None
+
+    def top(self):
+        return self.top_edit.text.strip() or None
+
+
+mw = pya.Application.instance().main_window()
+view = pya.LayoutView.current()
+if view is None:
+    pya.MessageBox.warning("Generate Power Grid", "No layout is open.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+cv = view.active_cellview()
+if cv is None or not cv.is_valid():
+    pya.MessageBox.warning("Generate Power Grid", "No active cell view.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+if not pya.Application.instance().is_editable():
+    pya.MessageBox.warning("Generate Power Grid",
+        "This layout is open in viewer (read-only) mode, so nothing can be "
+        "painted back into it.\n\nSwitch to editor mode (the button at the "
+        "left of the toolbar, or restart klayout with -e) and try again.",
+        pya.MessageBox.Ok)
+    sys.exit(0)
+
+if gpg is None:
+    pya.MessageBox.warning("Generate Power Grid",
+        "gen_pwr_grid.py not found: put hanan_router on $PATH, or set "
+        "$HANAN_ROUTER_DIR to the directory that contains it (the repo "
+        "root, or an install dir), in the environment KLayout is launched "
+        "from.", pya.MessageBox.Ok)
+    sys.exit(0)
+if not os.path.isfile(LAYERS_JSON):
+    pya.MessageBox.warning("Generate Power Grid",
+        f"layers.json not found at {LAYERS_JSON} -- set $HANAN_LAYERS_JSON "
+        "to the one for this design's technology.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+placement_json = getattr(pya.Application.instance(), "_sfp_placement_json", None)
+if not placement_json or not os.path.isfile(placement_json):
+    pya.MessageBox.warning("Generate Power Grid",
+        "No placement sidecar found for this session (expected to be set "
+        "by sfp_build_pcells.py when this schematic was placed). Save the "
+        "schematic in xschem at least once first.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+data = json.loads(open(placement_json).read())
+nets = data.get("pwr_grid_nets", [])
+if not nets:
+    pya.MessageBox.warning("Generate Power Grid",
+        "No net is marked with pwr_grid=1 on its net label in xschem -- "
+        "nothing to build a grid for.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+js = json.loads(open(LAYERS_JSON).read())
+layers_table = gpg.layer_table(js)
+routable = [e["Layer"] for e in js.get("Abstraction", [])
+            if layers_table.get(e.get("Layer"), {}).get("dir") in ("H", "V")]
+
+
+def _default_grid_layers():
+    """layers.json's own power-grid range if it names one; otherwise the top
+    two signal-routing metals. sky130.layers.json names no power-grid range
+    at all, so without this fallback a blank field ends in gen_pwr_grid's
+    "grid layers None..None" exit. The upper pair keeps the wide straps off
+    the M1/M2 tracks local routing needs -- on strong_arm_latch an M1/M2
+    grid left three signal nets unroutable, an M3/M4 one none."""
+    di = js.get("design_info", {})
+    bot, top = di.get("bottom_power_grid_layer"), di.get("top_power_grid_layer")
+    if bot and top:
+        return bot, top
+    top = di.get("top_signal_routing_layer")
+    if top in routable and routable.index(top) >= 1:
+        return routable[routable.index(top) - 1], top
+    return (routable[-2], routable[-1]) if len(routable) >= 2 else (None, None)
+
+
+dialog = PwrGridDialog(mw, nets, *_default_grid_layers())
+if not dialog.exec_():
+    sys.exit(0)
+
+layout = cv.layout()
+cell = cv.cell
+dbu = layout.dbu
+# Extent = the placed devices, not cell.bbox(): Route All Nets leaves its
+# corridor/obstacle debug paint (layer 999/0, a 5um margin around the die)
+# in the top cell, and a grid built over cell.bbox() after any routing pass
+# spread out over that whole margin.
+bb = pya.Box()
+for inst in cell.each_inst():
+    bb += inst.bbox()
+if bb.empty():
+    bb = cell.bbox()
+bbox = (bb.left, bb.bottom, bb.right, bb.top)
+
+try:
+    gl = gpg.grid_layers(js, layers_table, dialog.bottom(), dialog.top())
+except SystemExit:
+    pya.MessageBox.warning("Generate Power Grid",
+        f"'{dialog.bottom()}'..'{dialog.top()}' is not a range of routable "
+        f"metals. Use names from: {', '.join(routable)}.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+strides = dialog.strides()
+pins = {n: [] for n in nets}
+for name in gl:
+    st = strides[min(gl.index(name), len(strides) - 1)]
+    for net, r in gpg.straps(bbox, layers_table[name], nets, st, dialog.widen()):
+        pins[net].append((name, r))
+
+# blockers: every existing shape on the grid layers, read straight off the
+# live cell -- same (layer_name, rect) shape carve() expects from
+# placed_shapes()/def_shapes(), just sourced from pya.Region instead of a
+# LEF+placement.json or a DEF.
+layer_by_gdsdt = {}
+for e in js["Abstraction"]:
+    name = e.get("Layer")
+    if name in gl:
+        layer_by_gdsdt[(e["GdsLayerNo"], (e.get("GdsDatatype") or {}).get("Draw", 0))] = name
+
+blockers = []
+for li in range(layout.layers()):
+    info = layout.get_info(li)
+    lname = layer_by_gdsdt.get((info.layer, info.datatype))
+    if lname is None:
+        continue
+    it = cell.begin_shapes_rec(li)
+    while not it.at_end():
+        s = it.shape()
+        if not s.is_text():
+            t = it.itrans()
+            poly = s.polygon.transformed(t) if not s.is_box() else pya.Polygon(s.box.transformed(t))
+            b = poly.bbox()
+            blockers.append((lname, (b.left, b.bottom, b.right, b.top)))
+        it.next()
+
+keep_min = min(layers_table[l]['pitch'] or 0 for l in gl) * 2
+trimmed, dropped = gpg.carve(pins, blockers, layers_table, keep_min)
+
+cuts = gpg.stitch(pins, gpg.via_layers(js, layers_table), layers_table, 0)
+stranded = gpg.single_mesh(pins, cuts, layers_table)
+
+total = sum(len(v) for v in pins.values())
+if not total:
+    pya.MessageBox.warning("Generate Power Grid",
+        f"No straps left for {', '.join(nets)} on {', '.join(gl)}: either none "
+        "fit this block's extent at this stride, or every one collides with "
+        "metal already on those layers (a grid generated earlier?).",
+        pya.MessageBox.Ok)
+    sys.exit(0)
+
+total_cuts = sum(len(v) for v in cuts.values())
+if len(gl) > 1 and total_cuts == 0:
+    # Checked before anything is drawn: every crossing's strap-width-minus-
+    # via-enclosure margin came out too small for an actual via cut, so the
+    # grid's layers would float unconnected to each other (see
+    # DEFAULT_WIDEN for the numbers that trip this).
+    pya.MessageBox.warning("Generate Power Grid",
+        f"No stitch vias fit at any {'/'.join(gl)} crossing -- the straps "
+        "would NOT be connected to each other, so nothing was drawn. "
+        "Increase 'Widen' and try again.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+gds_layer_of, label_layer_of = {}, {}
+for e in js["Abstraction"]:
+    name = e.get("Layer")
+    dt = e.get("GdsDatatype") or {}
+    if name:
+        gds_layer_of[name] = (e["GdsLayerNo"], dt.get("Draw", 0))
+        if "Label" in dt:
+            label_layer_of[name] = (e["GdsLayerNo"], dt["Label"])
+
+view.transaction("generate power grid")
+try:
+    added_per_net = {}
+    for net in nets:
+        added_per_net[net] = len(pins[net]) + len(cuts.get(net, []))
+        for lname, r in pins[net] + cuts.get(net, []):
+            cell.shapes(layout.layer(*gds_layer_of[lname])).insert(
+                pya.Box(r[0], r[1], r[2], r[3]))
+        # One net-name label per strap, on that strap's OWN layer's label
+        # datatype. A label on any other layer is attached by hanan_router to
+        # whatever metal of that layer sits under it -- the first version
+        # put every label on M1's label layer, and over an M3/M4 grid that
+        # landed "DGND" on the "in" net's gate pin (a phantom short).
+        # Labelling every strap, not just one, also names pieces no via ties
+        # into the mesh (a single-layer grid, or carve()'s split pieces), so
+        # none is left behind as anonymous floating metal.
+        for lname, r in pins[net]:
+            lspec = label_layer_of.get(lname, tuple(data["label_layer"]))
+            cell.shapes(layout.layer(*lspec)).insert(
+                pya.Text(net, (r[0] + r[2]) // 2, (r[1] + r[3]) // 2))
+finally:
+    view.commit()
+
+view.zoom_fit()
+summary = (f"grid layers {', '.join(gl)}: " +
+           ", ".join(f"{n} {c} shape(s)" for n, c in added_per_net.items()) +
+           f", {total_cuts} stitch via(s) at layer crossings")
+if trimmed or dropped or stranded:
+    summary += f" ({trimmed} cut around existing metal, {dropped} dropped, {stranded} stranded removed)"
+mw.message(f"sfp: power grid -- {summary}", 8000)
+
+ ]]></text>
+</klayout-macro>

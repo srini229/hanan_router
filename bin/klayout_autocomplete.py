@@ -509,7 +509,8 @@ def paint_rsmt_corridor(layout, cell, def_path, net_name, dbu,
 MIN_HOLE_UM2 = 0.14  # sky130's minimum met1/met2 enclosed area; larger layers scale it by pitch
 
 
-def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=1000):
+def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=1000,
+                     net_name=None):
     """Fill the holes a completed net's own metal encloses, when small and empty; return how many.
 
     A route that joins its own metal twice can close a ring whose hole is under the minimum enclosed area.
@@ -530,9 +531,19 @@ def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=100
                 hole = db.Polygon([p for p in poly.each_point_hole(h)])
                 if hole.area() >= limit or not (others & db.Region(hole)).is_empty():
                     continue
-                cell.shapes(idx).insert(hole)
+                fill = cell.shapes(idx).insert(hole)
+                if net_name is not None:
+                    fill.set_property(ROUTE_NET_PROP, net_name)
                 filled += 1
     return filled
+
+
+# GDS property attribute (an integer, as GDS's PROPATTR requires, so the tag
+# survives a save/reload) carried by every shape the router paints, valued
+# with the net it was routed for. rip_up_net() removes exactly these, never
+# device pins, power-grid straps, or another net's wires -- even when a
+# short has merged two nets' metal into one connected island.
+ROUTE_NET_PROP = 101
 
 
 def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu):
@@ -546,9 +557,23 @@ def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu):
         idx = layout.layer(*spec)
         box = db.Box(round(x0 * scale), round(y0 * scale),
                       round(x1 * scale), round(y1 * scale))
-        cell.shapes(idx).insert(box)
+        cell.shapes(idx).insert(box).set_property(ROUTE_NET_PROP, net_name)
         inserted += 1
     return inserted
+
+
+def rip_up_net(layout, cell, net_name):
+    """Delete every shape in `cell` (not its children) that the router painted
+    for `net_name`; return how many. Device pins live in child cells and
+    power-grid straps carry no ROUTE_NET_PROP, so neither is touched."""
+    removed = 0
+    for li in layout.layer_indexes():
+        doomed = [s for s in cell.shapes(li).each()
+                  if s.property(ROUTE_NET_PROP) == net_name]
+        for s in doomed:
+            cell.shapes(li).erase(s)
+        removed += len(doomed)
+    return removed
 
 
 def net_debug_obstacles(lef_path):
@@ -695,7 +720,8 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
     obstacle_shapes = (paint_net_obstacles(layout, cell, debug_lef, draw_by_name, dbu_um)
                         if show_obstacles else 0)
     islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
-    holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu)
+    holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu,
+                                     net_name=net_name)
                     if len(islands2) == 1 else 0)
     return {"status": "completed" if len(islands2) == 1 else "still_broken",
             "holes_filled": holes_filled,
@@ -744,6 +770,45 @@ def complete_net_from_points(layout, cell, layers_json, points, router_bin,
     if unresolved:
         result["unresolved_points"] = unresolved
     return result
+
+
+def trace_nets(layout, cell, layers_json):
+    """{net: {"fragments": n, "polygons": [(layer_index, Polygon), ...]}} for every labelled net.
+
+    Runs KLayout's own NetTracer (db.NetTracer, the engine behind Tools > Trace Net) with a connectivity
+    built from layers.json's via stacks, seeded at each of the net's labels on that label's metal, through
+    the whole hierarchy; polygons come back in `cell` coordinates. A label whose point another seed of the
+    same net already reached adds nothing; every other seed is one more fragment."""
+    metals, labels, vias, _draw, _widths = load_layers(layers_json)
+    spec = lambda s: f"{s[0]}/{s[1]}"
+    tech = db.NetTracerConnectivity()
+    for _vname, gno, dt, a, b in vias:
+        if a in metals and b in metals:
+            tech.connection(spec(metals[a]), spec((gno, dt)), spec(metals[b]))
+    order = list(reversed(list(metals)))                  # top metal first, as _Conductors.at does
+    nets = {}
+    for lname, lspec in labels.items():
+        for (text, x, y) in all_label_hits(layout, cell, lspec):
+            net = nets.setdefault(text, {"fragments": 0, "polygons": []})
+            probe = db.Region(db.Box(x - EPS, y - EPS, x + EPS, y + EPS))
+            # only the label's own metal: same-net metal of another layer merely
+            # overlapping the label (no via) is a different fragment
+            own = layout.find_layer(*metals[lname]) if lname in metals else None
+            if any(li == own and not probe.interacting(db.Region(p)).is_empty()
+                   for li, p in net["polygons"]):
+                continue
+            for mname in ([lname] if lname in metals else []) + order:
+                li = layout.find_layer(*metals[mname])
+                if li is None:
+                    continue
+                tracer = db.NetTracer()
+                tracer.trace(tech, layout, cell, db.Point(x, y), li)
+                if tracer.num_elements():
+                    net["fragments"] += 1
+                    for e in tracer.each_element():
+                        net["polygons"].append((e.layer(), e.trans() * e.shape().polygon))
+                    break
+    return nets
 
 
 def all_net_names(layout, cell, labels):
@@ -861,7 +926,8 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
         corridor_shapes = (paint_rsmt_corridor(layout, cell, routed_def, net_name, uu)
                             if rsmt and show_corridor else 0)
         islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
-        holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu)
+        holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu,
+                                     net_name=net_name)
                         if len(islands2) == 1 else 0)
         results[net_name] = {
             "status": "completed" if len(islands2) == 1 else "still_broken",
