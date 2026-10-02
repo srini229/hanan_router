@@ -1,6 +1,7 @@
 #ifndef ROUTER_H_
 #define ROUTER_H_
 #include <cmath>
+#include <algorithm>
 #include <unordered_set>
 #include <set>
 #include <unordered_map>
@@ -637,6 +638,7 @@ class Router {
     long _sollen{0};
     size_t _maxExpansions{100000};
     std::vector<int> _aboveViaLayer, _belowViaLayer;
+    Geom::LayerRects _sameNetCuts;
     const DRC::LayerInfo& _lf;
     std::map<const Node*, int> _endextnxmin, _endextnymin, _endextnxmax, _endextnymax;
     std::map<int, std::set<Geom::Rect>> _sourceshapes, _targetshapes;
@@ -1125,6 +1127,17 @@ class Router {
     Geom::LayerRects findSol();
     // every shape of the net being routed, for closing same-net gaps below min spacing
     void setSameNetShapes(const Geom::LayerRects& s) { _samenet = s; }
+    // The routed net's own existing cuts, per via layer (previous pairs of the
+    // same net, its pins). Kept OUT of the obstacle tree: a new cut may sit
+    // exactly on one of them (a stacked/shared via), but anywhere else it
+    // still needs full cut spacing -- via.2 holds within a net too.
+    void clearSameNetCuts() { _sameNetCuts.clear(); }
+    void addSameNetCut(const int layer, const Geom::Rect& r) { _sameNetCuts[layer].push_back(r); }
+    bool isViaLayerIndex(const int l) const {
+      return std::find(_aboveViaLayer.begin(), _aboveViaLayer.end(), l) != _aboveViaLayer.end() ||
+             std::find(_belowViaLayer.begin(), _belowViaLayer.end(), l) != _belowViaLayer.end();
+    }
+    bool cutClearOfSameNet(const int layer, const Geom::Rect& c) const;
     // Whether the most recent findSol() call actually found a solution --
     // check this instead of the returned shape list's emptiness, which is
     // also empty on a legitimate zero-length (already-coincident) solution.

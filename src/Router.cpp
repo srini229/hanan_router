@@ -3546,6 +3546,19 @@ int Router::viaPadAlign(const Node* n, const bool up, const Via& v) const
   return score;
 }
 
+bool Router::cutClearOfSameNet(const int layer, const Geom::Rect& c) const
+{
+  const auto it = _sameNetCuts.find(layer);
+  if (it == _sameNetCuts.end()) return true;
+  const int sx = _lf.spacex(layer), sy = _lf.spacey(layer);
+  for (const auto& o : it->second) {
+    if (o.xmin() == c.xmin() && o.ymin() == c.ymin() && o.xmax() == c.xmax() && o.ymax() == c.ymax())
+      continue;                                         // stacked on our own via
+    if (o.bloatby(sx, sy).overlaps(c, false)) return false;
+  }
+  return true;
+}
+
 // Cut spacing is checked against cutRects(), not cuts(): cuts() is only
 // filled for via ARRAYS, so a single-cut via -- every via here in practice --
 // skipped the check entirely and could land 50 nm from an existing via1
@@ -3602,6 +3615,11 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
                 }
               }
               if (via == nullptr) break;
+            }
+          }
+          if (via) {
+            for (auto& c : via->cutRects()) {
+              if (!cutClearOfSameNet(aboveLayer, c)) { delete via; via = nullptr; break; }
             }
           }
           if (via) {
@@ -3677,6 +3695,11 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
                 }
               }
               if (via == nullptr) break;
+            }
+          }
+          if (via) {
+            for (auto& c : via->cutRects()) {
+              if (!cutClearOfSameNet(belowLayer, c)) { delete via; via = nullptr; break; }
             }
           }
           if (via) {
@@ -3799,6 +3822,7 @@ std::vector<ViaEscapeAttempt> Router::diagnoseViaEscape(const Node* n, const boo
             break;
           }
         }
+        if (!cutBlocked && !cutClearOfSameNet(adjLayer, c)) cutBlocked = true;
         if (cutBlocked) {
           ok = false;
           att.blockedLayer = adjLayer;

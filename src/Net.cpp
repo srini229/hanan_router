@@ -622,6 +622,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
       Geom::LayerRects samenetobst;
       auto addSrcTgtShapes = [&]() {
       samenetobst.clear();
+      router.clearSameNetCuts();
       Geom::LayerRects samenet;
       for (auto* pin : _pins) {
         for (auto* port : pin->ports()) {
@@ -647,7 +648,13 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         }
         for (auto& l : (src ? p1 : p2)) {
           if (l.first > router.maxLayer() || l.first < router.minLayer()) {
-            for (auto& s : l.second) samenetobst[l.first].push_back(s);
+            // our own cuts: a new via may stack exactly on one, so they are
+            // checked separately (Router::cutClearOfSameNet), not as obstacles
+            const bool cut = router.isViaLayerIndex(l.first);
+            for (auto& s : l.second) {
+              if (cut) router.addSameNetCut(l.first, s);
+              else samenetobst[l.first].push_back(s);
+            }
             continue;
           }
           if (preflayer && _preflayers.find(l.first) == _preflayers.end()) continue;
