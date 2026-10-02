@@ -250,12 +250,6 @@ if not points and not panel_nets:
         "panel (Sky130 > Nets Panel), then run this again.",
         pya.MessageBox.Ok)
     sys.exit(0)
-if not points and len(panel_nets) > 1:
-    pya.MessageBox.warning("Complete Net",
-        f"{len(panel_nets)} nets are selected in the Nets panel ({', '.join(panel_nets)}); "
-        "Route Net routes one. Select a single net, or use Route All Nets.",
-        pya.MessageBox.Ok)
-    sys.exit(0)
 
 # Resolve the net (and its fragment count) from the selection *before*
 # routing, the same way complete_net_from_points does internally, so the
@@ -278,10 +272,40 @@ if not names:
         pya.MessageBox.Ok)
     sys.exit(0)
 if len(names) > 1:
-    pya.MessageBox.warning("Complete Net",
-        f"Selection spans more than one net: {', '.join(sorted(names))}. "
-        "Select shapes from just one net and try again.",
-        pya.MessageBox.Ok)
+    # Several nets (selected in the Nets panel, or canvas shapes spanning
+    # nets): route them together in one router pass, like Route All Nets but
+    # restricted to these. Nets already in one piece are skipped.
+    multi = sorted(names)
+    frags = {n: len(ka.net_islands(layout, cell, metals, labels, vias, n)[0]) for n in multi}
+    broken = [n for n in multi if frags[n] > 1]
+    if not broken:
+        mw.message(f"{', '.join(multi)}: already connected -- nothing to do.", 5000)
+        sys.exit(0)
+    dialog = CorridorOptionDialog(mw, ", ".join(broken), sum(frags[n] for n in broken),
+                                  bool(ka.read_waypoints(layout, cell)))
+    dialog.setWindowTitle(f"Route {len(broken)} Nets")
+    if not dialog.exec_():
+        sys.exit(0)
+    view.transaction("route nets " + ", ".join(broken))
+    try:
+        with tempfile.TemporaryDirectory() as work_dir:
+            results = ka.complete_nets_on_layout(
+                layout, cell, LAYERS_JSON, broken, router_bin, work_dir,
+                corridor_pitch=dialog.corridor_pitch(),
+                corridor_guide_weight=dialog.corridor_guide_weight())
+    finally:
+        view.commit()
+    status = {n: results.get(n, {}).get("status") for n in broken}
+    done = [n for n, st in status.items() if st == "completed"]
+    left = [f"{n} ({st})" for n, st in status.items() if st != "completed"]
+    summary = f"{len(done)} of {len(broken)} net(s) completed" + (f"; not completed: {', '.join(left)}" if left else ".")
+    if left:
+        pya.MessageBox.warning("Complete Net", summary, pya.MessageBox.Ok)
+    else:
+        mw.message(summary, 8000)
+    _dock = getattr(app, "_arjita_net_dock", None)
+    if _dock is not None and _dock.isVisible():
+        app._arjita_net_panel.refresh()
     sys.exit(0)
 net_name = next(iter(names))
 islands, _all_by_layer = ka.net_islands(layout, cell, metals, labels, vias, net_name)
