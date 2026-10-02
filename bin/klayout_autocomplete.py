@@ -549,6 +549,9 @@ def min_spaces(widths, uu=1000):
     return {l: max(_PITCH.get(l, 0) - w, w) for l, w in widths.items()}
 
 
+NOTCH_FILL_PASSES = 4
+
+
 def fill_notches(layout, cell, per_layer, draw_by_name, min_space, uu=1000, net_name=None, grid_um=None):
     """Fill gaps narrower than the layer's min spacing inside one net's own
     metal (`per_layer`: {layer: Region} of the net's connected island);
@@ -557,7 +560,10 @@ def fill_notches(layout, cell, per_layer, draw_by_name, min_space, uu=1000, net_
     A routed jog that stops just short of the same net's pin pad leaves a
     notch the spacing rule flags even within a net (m1.2: a 25 nm gap on
     strong_arm_latch's VSS). The fill is the edge pair's own area, snapped
-    outward to the manufacturing grid and tagged as this net's routing."""
+    outward to the manufacturing grid and tagged as this net's routing.
+    A fill can leave a new notch against the metal beside it (strong_arm_latch's
+    OUTP M2: three after one pass, m2.2 flagged 80 nm), so it repeats until a
+    pass adds nothing, up to NOTCH_FILL_PASSES."""
     grid = max(1, round((grid_um or MFG_GRID_UM) / layout.dbu))
     scale = (1.0 / uu) / layout.dbu
     added = 0
@@ -567,13 +573,20 @@ def fill_notches(layout, cell, per_layer, draw_by_name, min_space, uu=1000, net_
         if spec is None or sp <= 0:
             continue
         idx = layout.layer(*spec)
-        for ep in region.merged().space_check(sp).each():
-            b = ep.polygon(0).bbox()
-            box = db.Box(*legalize_rect(b.left, b.bottom, b.right, b.top, 0, grid))
-            shape = cell.shapes(idx).insert(box)
-            if net_name is not None:
-                shape.set_property(ROUTE_NET_PROP, net_name)
-            added += 1
+        metal = region.dup()
+        for _ in range(NOTCH_FILL_PASSES):
+            boxes = []
+            for ep in metal.merged().space_check(sp).each():
+                b = ep.polygon(0).bbox()
+                boxes.append(db.Box(*legalize_rect(b.left, b.bottom, b.right, b.top, 0, grid)))
+            for box in boxes:
+                shape = cell.shapes(idx).insert(box)
+                if net_name is not None:
+                    shape.set_property(ROUTE_NET_PROP, net_name)
+                metal.insert(box)
+            added += len(boxes)
+            if not boxes:
+                break
     return added
 
 

@@ -201,3 +201,20 @@ class NotchFill(unittest.TestCase):
         self.assertTrue(after.notch_check(140).is_empty())
         tagged = [s for s in top.shapes(m1).each() if s.property(ka.ROUTE_NET_PROP) == "VSS"]
         self.assertEqual(len(tagged), n)
+
+    def test_fills_the_notches_its_own_fill_leaves(self):
+        """strong_arm_latch's OUTP M2 (exact CP-SAT placement, in the image):
+        one pass's fill rects, each an edge pair's area, left three new notches
+        against the stub beside them (m2.2 flagged 80 nm). Fill repeats until
+        nothing is left."""
+        ly = db.Layout(); ly.dbu = 0.001
+        top = ly.create_cell("T"); m2 = ly.layer(69, 20)
+        pts = [(-1715, 1820), (-1715, 2200), (-1685, 2200), (-1685, 2540), (-1715, 2540), (-1715, 2920),
+               (-1375, 2920), (-1375, 2540), (-1405, 2540), (-1405, 2270), (-1120, 2270), (-1120, 2180),
+               (-1000, 2180), (-1000, 3200), (-860, 3200), (-860, 2180), (-740, 2180), (-740, 1840),
+               (-1375, 1840), (-1375, 1820)]
+        top.shapes(m2).insert(db.Polygon([db.Point(x, y) for x, y in pts]))
+        per_layer = {"M2": db.Region(top.begin_shapes_rec(m2)).merged()}
+        n = ka.fill_notches(ly, top, per_layer, {"M2": (69, 20)}, {"M2": 320}, net_name="OUTP")
+        self.assertGreater(n, 0)
+        self.assertTrue(db.Region(top.begin_shapes_rec(m2)).merged().space_check(320).is_empty())
