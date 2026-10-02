@@ -3546,6 +3546,13 @@ int Router::viaPadAlign(const Node* n, const bool up, const Via& v) const
   return score;
 }
 
+// Cut spacing is checked against cutRects(), not cuts(): cuts() is only
+// filled for via ARRAYS, so a single-cut via -- every via here in practice --
+// skipped the check entirely and could land 50 nm from an existing via1
+// (via.2, 0.17 um); cutRects() falls back to the single cut.
+// Via-layer obstacles in _ltree are already grown by the cut spacing
+// (generateHananGrid), so a cut is blocked exactly when it overlaps one;
+// growing them again here demanded twice the rule.
 const Via* Router::isViaValid(const Node* n, const bool up) const
 {
   Via* via{nullptr};
@@ -3587,8 +3594,8 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
             Geom::Rects nbrs;
             it->second.search(nbrs, via->bbox().bloatby(_lf.spacex(aboveLayer), _lf.spacey(aboveLayer)));
             for (auto& o : nbrs) {
-              for (auto& c : via->cuts()) {
-                if (o.bloatby(_lf.spacex(aboveLayer), _lf.spacey(aboveLayer)).overlaps(c, false)) {
+              for (auto& c : via->cutRects()) {
+                if (o.overlaps(c, false)) {
                   delete via;
                   via = nullptr;
                   break;
@@ -3658,8 +3665,8 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
             Geom::Rects nbrs;
             it->second.search(nbrs, via->bbox().bloatby(_lf.spacex(belowLayer), _lf.spacey(belowLayer)));
             for (auto& o : nbrs) {
-              for (auto& c : via->cuts()) {
-                if (o.bloatby(_lf.spacex(belowLayer), _lf.spacey(belowLayer)).overlaps(c, false)) {
+              for (auto& c : via->cutRects()) {
+                if (o.overlaps(c, false)) {
                   if (inDebugXYBox(n->x(), n->y())) {
                     COUT << "XYDBG isViaValid DOWN cut blocked at (" << n->x() << ',' << n->y() << ") z=" << n->z()
                          << " cutlayer=" << belowLayer << " cut=" << c.str() << " obs=" << o.str() << '\n';
@@ -3776,7 +3783,7 @@ std::vector<ViaEscapeAttempt> Router::diagnoseViaEscape(const Node* n, const boo
     att.viaLayer = via.c();
     att.lpad = via.lpad();
     att.upad = via.upad();
-    for (auto& c : via.cuts()) att.cuts.push_back(c);
+    for (auto& c : via.cutRects()) att.cuts.push_back(c);
 
     bool ok = true;
     // cut-to-obstacle spacing, on the via layer itself
@@ -3784,10 +3791,10 @@ std::vector<ViaEscapeAttempt> Router::diagnoseViaEscape(const Node* n, const boo
     if (it != _ltree.end()) {
       Geom::Rects nbrs;
       it->second.search(nbrs, via.bbox().bloatby(_lf.spacex(adjLayer), _lf.spacey(adjLayer)));
-      for (auto& c : via.cuts()) {
+      for (auto& c : via.cutRects()) {
         bool cutBlocked = false;
         for (auto& o : nbrs) {
-          if (o.bloatby(_lf.spacex(adjLayer), _lf.spacey(adjLayer)).overlaps(c, false)) {
+          if (o.overlaps(c, false)) {
             cutBlocked = true;
             break;
           }

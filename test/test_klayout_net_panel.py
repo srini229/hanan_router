@@ -181,3 +181,23 @@ class RoutedRectCleanup(unittest.TestCase):
 
     def test_leaves_a_legal_rect_alone(self):
         self.assertEqual(ka.legalize_rect(0, 0, 140, 500, 140, 5), (0, 0, 140, 500))
+
+
+class NotchFill(unittest.TestCase):
+    """A routed jog ending 25 nm short of the same net's pin pad leaves a
+    notch inside one net's metal, which met1.2 still flags (KLayout + Magic
+    both caught it on strong_arm_latch). fill_notches closes it."""
+
+    def test_fills_a_same_net_notch_and_tags_it(self):
+        ly = db.Layout(); ly.dbu = 0.001
+        top = ly.create_cell("T"); m1 = ly.layer(68, 20)
+        top.shapes(m1).insert(db.Box(5460, 2655, 5870, 2885))        # pin pad
+        top.shapes(m1).insert(db.Box(5500, 2630, 5830, 2910))        # route, overlaps pad
+        top.shapes(m1).insert(db.Box(5690, 2440, 5895, 2630))        # jog, 25 nm under the pad
+        per_layer = {"M1": db.Region(top.begin_shapes_rec(m1)).merged()}
+        n = ka.fill_notches(ly, top, per_layer, {"M1": (68, 20)}, {"M1": 140}, net_name="VSS")
+        self.assertGreater(n, 0)
+        after = db.Region(top.begin_shapes_rec(m1)).merged()
+        self.assertTrue(after.notch_check(140).is_empty())
+        tagged = [s for s in top.shapes(m1).each() if s.property(ka.ROUTE_NET_PROP) == "VSS"]
+        self.assertEqual(len(tagged), n)
