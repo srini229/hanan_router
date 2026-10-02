@@ -320,7 +320,7 @@ if len(gl) > 1 and total_cuts == 0:
         "Increase 'Widen' and try again.", pya.MessageBox.Ok)
     sys.exit(0)
 
-gds_layer_of, label_layer_of = {}, {}
+gds_layer_of, label_layer_of, netlabel_layer_of = {}, {}, {}
 for e in js["Abstraction"]:
     name = e.get("Layer")
     dt = e.get("GdsDatatype") or {}
@@ -328,6 +328,16 @@ for e in js["Abstraction"]:
         gds_layer_of[name] = (e["GdsLayerNo"], dt.get("Draw", 0))
         if "Label" in dt:
             label_layer_of[name] = (e["GdsLayerNo"], dt["Label"])
+        if "Net" in dt:
+            netlabel_layer_of[name] = (e["GdsLayerNo"], dt["Net"])
+
+# A grid net that is a pin of the block gets pin labels (x/5, an LVS port in
+# Magic); an internal one gets "<metal>.net" (x/23), which Magic ignores --
+# the same split xschem_place.py made for the device labels. Read off those.
+_pin_dt = data["label_layer"][1]
+def _is_pin(net):
+    dts = {tuple(l.get("layer", data["label_layer"]))[1] for l in data["labels"] if l["net"] == net}
+    return not dts or _pin_dt in dts
 
 view.transaction("generate power grid")
 try:
@@ -346,7 +356,8 @@ try:
         # into the mesh (a single-layer grid, or carve()'s split pieces), so
         # none is left behind as anonymous floating metal.
         for lname, r in pins[net]:
-            lspec = label_layer_of.get(lname, tuple(data["label_layer"]))
+            lspec = (label_layer_of if _is_pin(net) else netlabel_layer_of).get(
+                lname, label_layer_of.get(lname, tuple(data["label_layer"])))
             cell.shapes(layout.layer(*lspec)).insert(
                 pya.Text(net, (r[0] + r[2]) // 2, (r[1] + r[3]) // 2))
 finally:

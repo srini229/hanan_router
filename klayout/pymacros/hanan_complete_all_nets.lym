@@ -255,5 +255,10 @@ if still_broken or failed:
 else:
     mw.message(summary, 8000)
 
+# Keep the docked Nets panel (if open) in step with what was just routed.
+_dock = getattr(pya.Application.instance(), "_arjita_net_dock", None)
+if _dock is not None and _dock.isVisible():
+    pya.Application.instance()._arjita_net_panel.refresh()
+
  ]]></text>
 </klayout-macro>

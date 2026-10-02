@@ -133,3 +133,51 @@ class RipUpNet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetDatatypeLabels(unittest.TestCase):
+    """Internal nets are labelled on <metal>.net (sky130 x/23: Magic ignores
+    it, so it never becomes an LVS port); every tool must still read it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        ly, top, lj = build(self.tmp.name)
+        with open(lj) as f:
+            data = json.load(f)
+        for e in data["Abstraction"]:
+            if e["Layer"] in ("M1", "M2"):
+                e["GdsDatatype"]["Net"] = 23
+        with open(lj, "w") as f:
+            json.dump(data, f)
+        m1 = ly.layer(68, 20)
+        top.shapes(m1).insert(db.Box(0, 12000, 2000, 12300))
+        top.shapes(m1).insert(db.Box(5000, 12000, 7000, 12300))
+        top.shapes(ly.layer(68, 23)).insert(db.Text("INT", 100, 12150))
+        top.shapes(ly.layer(68, 23)).insert(db.Text("INT", 5100, 12150))
+        self.ly, self.top, self.lj = ly, top, lj
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_net_labels_name_nets_everywhere(self):
+        metals, labels, vias, _d, _w = ka.load_layers(self.lj)
+        self.assertIn("INT", ka.all_net_names(self.ly, self.top, labels))
+        islands, _ = ka.net_islands(self.ly, self.top, metals, labels, vias, "INT")
+        self.assertEqual(len(islands), 2)
+        self.assertEqual(ka.net_name_for_point(self.ly, self.top, metals, labels, vias, 6000, 12150), "INT")
+        self.assertEqual(ka.trace_nets(self.ly, self.top, self.lj)["INT"]["fragments"], 2)
+
+
+class RoutedRectCleanup(unittest.TestCase):
+    """Router rects painted into the layout must be on the 5 nm grid and at
+    least the layer's min width (KLayout DRC caught x=-2587 and a 70 nm met1
+    jog on routed nets; Magic missed both)."""
+
+    def test_snaps_outward_to_grid(self):
+        self.assertEqual(ka.legalize_rect(-2587, 1565, -2307, 1895, 140, 5), (-2590, 1565, -2305, 1895))
+
+    def test_widens_a_narrow_piece_about_its_centre(self):
+        self.assertEqual(ka.legalize_rect(20060, 10525, 20130, 10745, 140, 5), (20025, 10525, 20165, 10745))
+
+    def test_leaves_a_legal_rect_alone(self):
+        self.assertEqual(ka.legalize_rect(0, 0, 140, 500, 140, 5), (0, 0, 140, 500))

@@ -235,9 +235,25 @@ for obj in view.each_object_selected():
     c = bbox.center()
     points.append((c.x, c.y))
 
-if not points:
+# No shapes picked on the canvas: fall back to the net selected in the docked
+# Nets panel (hanan_net_panel.lym), if it is open. Canvas shapes win when both
+# are present -- they are the more deliberate, local choice.
+app = pya.Application.instance()
+panel_nets = []
+_dock = getattr(app, "_arjita_net_dock", None)
+if not points and _dock is not None and _dock.isVisible():
+    panel_nets = app._arjita_net_panel.selected()
+
+if not points and not panel_nets:
     pya.MessageBox.warning("Complete Net",
-        "Select one or more shapes on the broken net first, then run this again.",
+        "Select one or more shapes on the broken net, or a net in the Nets "
+        "panel (Sky130 > Nets Panel), then run this again.",
+        pya.MessageBox.Ok)
+    sys.exit(0)
+if not points and len(panel_nets) > 1:
+    pya.MessageBox.warning("Complete Net",
+        f"{len(panel_nets)} nets are selected in the Nets panel ({', '.join(panel_nets)}); "
+        "Route Net routes one. Select a single net, or use Route All Nets.",
         pya.MessageBox.Ok)
     sys.exit(0)
 
@@ -247,7 +263,7 @@ if not points:
 # how many fragments, whether the drawn corridor will actually apply --
 # instead of asking blind.
 metals, labels, vias, _draw, _widths = ka.load_layers(LAYERS_JSON)
-names, unresolved = set(), 0
+names, unresolved = set(panel_nets), 0
 for (x, y) in points:
     n = ka.net_name_for_point(layout, cell, metals, labels, vias, x, y)
     if n is None:
@@ -318,6 +334,11 @@ else:  # still_broken -- routed something, but the net isn't one piece yet
         "obstacle the router couldn't route around, and see route.log / "
         "err.log in the working directory the router was run from.",
         pya.MessageBox.Ok)
+
+# Keep the docked Nets panel (if open) in step with what was just routed.
+_dock = getattr(pya.Application.instance(), "_arjita_net_dock", None)
+if _dock is not None and _dock.isVisible():
+    pya.Application.instance()._arjita_net_panel.refresh()
 
  ]]></text>
 </klayout-macro>

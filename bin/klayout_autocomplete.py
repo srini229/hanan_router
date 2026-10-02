@@ -18,7 +18,11 @@ _PITCH = {}   # layer -> pitch in layers.json units, likewise; fill_small_holes 
 
 
 def load_layers(path):
-    """(metals, labels, vias, draw_by_name, widths) from a layers.json."""
+    """(metals, labels, vias, draw_by_name, widths) from a layers.json.
+
+    labels maps a metal to the [(gds, dt), ...] its net-name texts may sit on: the Label datatype (pins;
+    Magic makes these LVS ports) and, when given, the Net datatype (sky130 x/23 "<metal>.net": names an
+    internal net for these tools without Magic ever reading it)."""
     metals, labels, vias, draw_by_name, widths = {}, {}, [], {}, {}
     with open(path) as f:
         data = json.load(f)
@@ -40,11 +44,19 @@ def load_layers(path):
             vias.append((name, gno, dt["Draw"], stack[0], stack[1]))
         else:
             metals[name] = (gno, dt["Draw"])
-            if "Label" in dt:
-                labels[name] = (gno, dt["Label"])
+            specs = [(gno, dt[k]) for k in ("Label", "Net") if k in dt]
+            if specs:
+                labels[name] = specs
             if "Width" in e:
                 widths[name] = e["Width"]
     return metals, labels, vias, draw_by_name, widths
+
+
+def _label_specs(labels):
+    """(metal, (gds, dt)) for every label datatype of every metal in load_layers' labels."""
+    for lname, specs in labels.items():
+        for spec in ([specs] if isinstance(specs[0], int) else specs):
+            yield lname, spec
 
 
 def metal_region(layout, cell, layer_spec):
@@ -157,7 +169,7 @@ class _Conductors:
         """{root: label text} for every label (or every label reading `text`) that sits on metal of its own
         layer; a label with no metal of its layer under it falls back to any layer at that point."""
         out = {}
-        for lname, lspec in labels.items():
+        for lname, lspec in _label_specs(labels):
             for (t, x, y) in all_label_hits(layout, cell, lspec):
                 if text is not None and t != text:
                     continue
@@ -546,19 +558,51 @@ def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=100
 ROUTE_NET_PROP = 101
 
 
-def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu):
-    """Insert the routed geometry for `net_name` from a DEF into `cell`."""
+MFG_GRID_UM = 0.005   # sky130 manufacturing grid (x.1b OFFGRID in sky130B_mr.drc)
+
+
+def legalize_rect(x0, y0, x1, y1, min_w, grid):
+    """(x0, y0, x1, y1) widened about its centre to at least `min_w` in each
+    dimension, then snapped OUTWARD onto `grid` (all in dbu). Router output
+    can land off the manufacturing grid and leave sub-minimum jogs."""
+    for lo, hi in ((0, 2), (1, 3)):
+        r = [x0, y0, x1, y1]
+        if r[hi] - r[lo] < min_w:
+            c2 = r[lo] + r[hi]
+            r[lo], r[hi] = (c2 - min_w) / 2.0, (c2 + min_w) / 2.0
+        x0, y0, x1, y1 = r
+    snap_dn = lambda v: int((v // grid) * grid)
+    snap_up = lambda v: int(-((-v) // grid) * grid)
+    return snap_dn(x0), snap_dn(y0), snap_up(x1), snap_up(y1)
+
+
+def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu, min_widths=None):
+    """Insert the routed geometry for `net_name` from a DEF into `cell`.
+
+    Each rect is put on the 5 nm manufacturing grid and grown to its layer's
+    min width (`min_widths`: layer name -> width in layers.json units, as
+    load_layers returns it) -- see legalize_rect."""
     scale = (1.0 / dbu) / layout.dbu
-    inserted = 0
+    grid = max(1, round(MFG_GRID_UM / layout.dbu))
+    inserted, adjusted = 0, []
     for layer_name, x0, y0, x1, y1 in def_net_rects(def_path, net_name):
         spec = draw_by_name.get(layer_name)
         if spec is None:
             continue
         idx = layout.layer(*spec)
-        box = db.Box(round(x0 * scale), round(y0 * scale),
-                      round(x1 * scale), round(y1 * scale))
-        cell.shapes(idx).insert(box).set_property(ROUTE_NET_PROP, net_name)
+        min_w = (min_widths or {}).get(layer_name, 0) * scale
+        raw = (round(x0 * scale), round(y0 * scale), round(x1 * scale), round(y1 * scale))
+        fixed = legalize_rect(x0 * scale, y0 * scale, x1 * scale, y1 * scale, min_w, grid)
+        if fixed != raw:
+            # a safety net, not the fix: the router should emit legal shapes
+            # (off-grid ones came from its corridor walls, fixed at source);
+            # say so, so a regression there doesn't hide behind this
+            adjusted.append((layer_name,) + raw)
+        cell.shapes(idx).insert(db.Box(*fixed)).set_property(ROUTE_NET_PROP, net_name)
         inserted += 1
+    if adjusted:
+        print(f"[paint_routed_def] {net_name}: router emitted {len(adjusted)} rect(s) off the "
+              f"{grid}-dbu grid or under min width, adjusted: {adjusted[:3]}", file=sys.stderr)
     return inserted
 
 
@@ -711,7 +755,8 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
     if rc != 0 or not os.path.exists(routed_def):
         return {"status": "route_failed", "net": net_name, "log": log}
 
-    inserted = paint_routed_def(layout, cell, routed_def, net_name, draw_by_name, uu)
+    inserted = paint_routed_def(layout, cell, routed_def, net_name, draw_by_name, uu,
+                                min_widths=widths)
     hier_lef = os.path.join(work_dir, "route_out", "TOP_CONC_0_interim_hier.lef")
     corridor_shapes = (paint_rsmt_corridor(layout, cell, routed_def, net_name, uu)
                         if rsmt and show_corridor else 0)
@@ -787,7 +832,7 @@ def trace_nets(layout, cell, layers_json):
             tech.connection(spec(metals[a]), spec((gno, dt)), spec(metals[b]))
     order = list(reversed(list(metals)))                  # top metal first, as _Conductors.at does
     nets = {}
-    for lname, lspec in labels.items():
+    for lname, lspec in _label_specs(labels):
         for (text, x, y) in all_label_hits(layout, cell, lspec):
             net = nets.setdefault(text, {"fragments": 0, "polygons": []})
             probe = db.Region(db.Box(x - EPS, y - EPS, x + EPS, y + EPS))
@@ -814,7 +859,7 @@ def trace_nets(layout, cell, layers_json):
 def all_net_names(layout, cell, labels):
     """Every net label text in the hierarchy."""
     names = set()
-    for lname, lspec in labels.items():
+    for lname, lspec in _label_specs(labels):
         for (text, x, y) in all_label_hits(layout, cell, lspec):
             names.add(text)
     return sorted(names)
@@ -922,7 +967,8 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
         return results
 
     for net_name, islands in per_net_islands.items():
-        inserted = paint_routed_def(layout, cell, routed_def, net_name, draw_by_name, uu)
+        inserted = paint_routed_def(layout, cell, routed_def, net_name, draw_by_name, uu,
+                                min_widths=widths)
         corridor_shapes = (paint_rsmt_corridor(layout, cell, routed_def, net_name, uu)
                             if rsmt and show_corridor else 0)
         islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
