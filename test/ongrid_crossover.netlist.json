@@ -1,0 +1,1046 @@
+{
+  "global_signals": [],
+  "leaves": [
+    {
+      "abstract_name": "FRAG0_0",
+      "concrete_name": "FRAG0_0",
+      "bbox": [
+        0,
+        0,
+        3110,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            1485,
+            185,
+            1625,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG0_1",
+      "concrete_name": "FRAG0_1",
+      "bbox": [
+        0,
+        0,
+        1430,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            645,
+            185,
+            785,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG0_2",
+      "concrete_name": "FRAG0_2",
+      "bbox": [
+        0,
+        0,
+        1430,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            645,
+            185,
+            785,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG1_0",
+      "concrete_name": "FRAG1_0",
+      "bbox": [
+        0,
+        0,
+        1530,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            695,
+            185,
+            835,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG1_1",
+      "concrete_name": "FRAG1_1",
+      "bbox": [
+        0,
+        0,
+        1430,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            645,
+            185,
+            785,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG1_2",
+      "concrete_name": "FRAG1_2",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG1_3",
+      "concrete_name": "FRAG1_3",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG1_4",
+      "concrete_name": "FRAG1_4",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG1_5",
+      "concrete_name": "FRAG1_5",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG2_0",
+      "concrete_name": "FRAG2_0",
+      "bbox": [
+        0,
+        0,
+        1530,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            695,
+            185,
+            835,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG2_1",
+      "concrete_name": "FRAG2_1",
+      "bbox": [
+        0,
+        0,
+        1430,
+        510
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            645,
+            185,
+            785,
+            325
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG2_2",
+      "concrete_name": "FRAG2_2",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG2_3",
+      "concrete_name": "FRAG2_3",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG2_4",
+      "concrete_name": "FRAG2_4",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG2_5",
+      "concrete_name": "FRAG2_5",
+      "bbox": [
+        0,
+        0,
+        570,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            405,
+            355,
+            545
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG3_0",
+      "concrete_name": "FRAG3_0",
+      "bbox": [
+        0,
+        0,
+        1970,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            915,
+            640,
+            1055,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG3_1",
+      "concrete_name": "FRAG3_1",
+      "bbox": [
+        0,
+        0,
+        1970,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            915,
+            640,
+            1055,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG3_2",
+      "concrete_name": "FRAG3_2",
+      "bbox": [
+        0,
+        0,
+        1970,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            915,
+            640,
+            1055,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG3_3",
+      "concrete_name": "FRAG3_3",
+      "bbox": [
+        0,
+        0,
+        1970,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            915,
+            640,
+            1055,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG3_4",
+      "concrete_name": "FRAG3_4",
+      "bbox": [
+        0,
+        0,
+        2150,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            1005,
+            640,
+            1145,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG4_0",
+      "concrete_name": "FRAG4_0",
+      "bbox": [
+        0,
+        0,
+        570,
+        5580
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            215,
+            355,
+            355
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG4_1",
+      "concrete_name": "FRAG4_1",
+      "bbox": [
+        0,
+        0,
+        1770,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            815,
+            640,
+            955,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG4_2",
+      "concrete_name": "FRAG4_2",
+      "bbox": [
+        0,
+        0,
+        1770,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            815,
+            640,
+            955,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG4_3",
+      "concrete_name": "FRAG4_3",
+      "bbox": [
+        0,
+        0,
+        1770,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            815,
+            640,
+            955,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG4_4",
+      "concrete_name": "FRAG4_4",
+      "bbox": [
+        0,
+        0,
+        1770,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            815,
+            640,
+            955,
+            780
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG5_0",
+      "concrete_name": "FRAG5_0",
+      "bbox": [
+        0,
+        0,
+        570,
+        6930
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            215,
+            215,
+            355,
+            355
+          ]
+        }
+      ]
+    },
+    {
+      "abstract_name": "FRAG5_1",
+      "concrete_name": "FRAG5_1",
+      "bbox": [
+        0,
+        0,
+        3550,
+        950
+      ],
+      "terminals": [
+        {
+          "name": "P",
+          "rect": [
+            1705,
+            170,
+            1845,
+            310
+          ]
+        }
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "abstract_name": "TOP",
+      "concrete_name": "TOP_CONC_0",
+      "bbox": [
+        -5560,
+        -5560,
+        10600,
+        16720
+      ],
+      "instances": [
+        {
+          "abstract_template_name": "FRAG0_0",
+          "concrete_template_name": "FRAG0_0",
+          "fa_map": [
+            {
+              "actual": "CLK",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_0_0",
+          "transformation": {
+            "oX": 965,
+            "oY": 5090,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG0_1",
+          "concrete_template_name": "FRAG0_1",
+          "fa_map": [
+            {
+              "actual": "CLK",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_0_1",
+          "transformation": {
+            "oX": 345,
+            "oY": 7100,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG0_2",
+          "concrete_template_name": "FRAG0_2",
+          "fa_map": [
+            {
+              "actual": "CLK",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_0_2",
+          "transformation": {
+            "oX": 3265,
+            "oY": 7100,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG1_0",
+          "concrete_template_name": "FRAG1_0",
+          "fa_map": [
+            {
+              "actual": "OUTN",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_1_0",
+          "transformation": {
+            "oX": 3125,
+            "oY": 2040,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG1_1",
+          "concrete_template_name": "FRAG1_1",
+          "fa_map": [
+            {
+              "actual": "OUTN",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_1_1",
+          "transformation": {
+            "oX": 3265,
+            "oY": 9590,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG1_2",
+          "concrete_template_name": "FRAG1_2",
+          "fa_map": [
+            {
+              "actual": "OUTN",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_1_2",
+          "transformation": {
+            "oX": 3605,
+            "oY": 150,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG1_3",
+          "concrete_template_name": "FRAG1_3",
+          "fa_map": [
+            {
+              "actual": "OUTN",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_1_3",
+          "transformation": {
+            "oX": 865,
+            "oY": 2260,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG1_4",
+          "concrete_template_name": "FRAG1_4",
+          "fa_map": [
+            {
+              "actual": "OUTN",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_1_4",
+          "transformation": {
+            "oX": 3695,
+            "oY": 7320,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG1_5",
+          "concrete_template_name": "FRAG1_5",
+          "fa_map": [
+            {
+              "actual": "OUTN",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_1_5",
+          "transformation": {
+            "oX": 775,
+            "oY": 9810,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG2_0",
+          "concrete_template_name": "FRAG2_0",
+          "fa_map": [
+            {
+              "actual": "OUTP",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_2_0",
+          "transformation": {
+            "oX": 385,
+            "oY": 2040,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG2_1",
+          "concrete_template_name": "FRAG2_1",
+          "fa_map": [
+            {
+              "actual": "OUTP",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_2_1",
+          "transformation": {
+            "oX": 345,
+            "oY": 9590,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG2_2",
+          "concrete_template_name": "FRAG2_2",
+          "fa_map": [
+            {
+              "actual": "OUTP",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_2_2",
+          "transformation": {
+            "oX": 865,
+            "oY": 150,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG2_3",
+          "concrete_template_name": "FRAG2_3",
+          "fa_map": [
+            {
+              "actual": "OUTP",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_2_3",
+          "transformation": {
+            "oX": 3605,
+            "oY": 2260,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG2_4",
+          "concrete_template_name": "FRAG2_4",
+          "fa_map": [
+            {
+              "actual": "OUTP",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_2_4",
+          "transformation": {
+            "oX": 775,
+            "oY": 7320,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG2_5",
+          "concrete_template_name": "FRAG2_5",
+          "fa_map": [
+            {
+              "actual": "OUTP",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_2_5",
+          "transformation": {
+            "oX": 3695,
+            "oY": 9810,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG3_0",
+          "concrete_template_name": "FRAG3_0",
+          "fa_map": [
+            {
+              "actual": "TAIL",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_3_0",
+          "transformation": {
+            "oX": 165,
+            "oY": 500,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG3_1",
+          "concrete_template_name": "FRAG3_1",
+          "fa_map": [
+            {
+              "actual": "TAIL",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_3_1",
+          "transformation": {
+            "oX": 2905,
+            "oY": 500,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG3_2",
+          "concrete_template_name": "FRAG3_2",
+          "fa_map": [
+            {
+              "actual": "TAIL",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_3_2",
+          "transformation": {
+            "oX": 165,
+            "oY": 2610,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG3_3",
+          "concrete_template_name": "FRAG3_3",
+          "fa_map": [
+            {
+              "actual": "TAIL",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_3_3",
+          "transformation": {
+            "oX": 2905,
+            "oY": 2610,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG3_4",
+          "concrete_template_name": "FRAG3_4",
+          "fa_map": [
+            {
+              "actual": "TAIL",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_3_4",
+          "transformation": {
+            "oX": 1445,
+            "oY": 4430,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG4_0",
+          "concrete_template_name": "FRAG4_0",
+          "fa_map": [
+            {
+              "actual": "VDD",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_4_0",
+          "transformation": {
+            "oX": 2235,
+            "oY": 6280,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG4_1",
+          "concrete_template_name": "FRAG4_1",
+          "fa_map": [
+            {
+              "actual": "VDD",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_4_1",
+          "transformation": {
+            "oX": 175,
+            "oY": 7670,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG4_2",
+          "concrete_template_name": "FRAG4_2",
+          "fa_map": [
+            {
+              "actual": "VDD",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_4_2",
+          "transformation": {
+            "oX": 3095,
+            "oY": 7670,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG4_3",
+          "concrete_template_name": "FRAG4_3",
+          "fa_map": [
+            {
+              "actual": "VDD",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_4_3",
+          "transformation": {
+            "oX": 175,
+            "oY": 10160,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG4_4",
+          "concrete_template_name": "FRAG4_4",
+          "fa_map": [
+            {
+              "actual": "VDD",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_4_4",
+          "transformation": {
+            "oX": 3095,
+            "oY": 10160,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG5_0",
+          "concrete_template_name": "FRAG5_0",
+          "fa_map": [
+            {
+              "actual": "VSS",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_5_0",
+          "transformation": {
+            "oX": 2235,
+            "oY": -700,
+            "sX": 1,
+            "sY": 1
+          }
+        },
+        {
+          "abstract_template_name": "FRAG5_1",
+          "concrete_template_name": "FRAG5_1",
+          "fa_map": [
+            {
+              "actual": "VSS",
+              "formal": "P"
+            }
+          ],
+          "instance_name": "I_5_1",
+          "transformation": {
+            "oX": 745,
+            "oY": 4080,
+            "sX": 1,
+            "sY": 1
+          }
+        }
+      ],
+      "parameters": []
+    }
+  ]
+}

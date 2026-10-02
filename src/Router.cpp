@@ -703,9 +703,9 @@ Geom::PointWidthSet Router::findValidPoints(const Geom::Rect& r, const int z, co
             int ex = (right ? bxhi : bxlo);
             int yn = y;
             while (yn < r.ymax()) { points.insert(std::make_pair(Geom::Point(ex,yn), width)); yn += space; }
-            yn = r.ycenter();
+            yn = roundup(r.ycenter());
             while (yn <= (r.ymax() - width/2)) { points.insert(std::make_pair(Geom::Point(ex,yn), width)); yn += space; }
-            yn = r.ycenter();
+            yn = roundup(r.ycenter());
             while (yn >= (r.ymin() + width/2)) { points.insert(std::make_pair(Geom::Point(ex,yn), width)); yn -= space; }
           }
           int yn = roundup(r.ycenter());
@@ -722,8 +722,10 @@ Geom::PointWidthSet Router::findValidPoints(const Geom::Rect& r, const int z, co
           }
         }
         if (width != r.width()) {
-          points.insert(std::make_pair(Geom::Point(bxlo,r.ycenter()), width));
-          points.insert(std::make_pair(Geom::Point(bxhi,r.ycenter()), width));
+          // rounded like every other access point: a pin whose width is an odd
+          // multiple of the grid has its centre half a grid step off it
+          points.insert(std::make_pair(Geom::Point(bxlo,roundup(r.ycenter())), width));
+          points.insert(std::make_pair(Geom::Point(bxhi,roundup(r.ycenter())), width));
         }
       }
     }
@@ -772,8 +774,8 @@ Geom::PointWidthSet Router::findValidPoints(const Geom::Rect& r, const int z, co
           }
         }
         if (width != r.height()) {
-          points.insert(std::make_pair(Geom::Point(r.xcenter(),bylo), width));
-          points.insert(std::make_pair(Geom::Point(r.xcenter(),byhi), width));
+          points.insert(std::make_pair(Geom::Point(roundup(r.xcenter()),bylo), width));
+          points.insert(std::make_pair(Geom::Point(roundup(r.xcenter()),byhi), width));
         }
       }
     }

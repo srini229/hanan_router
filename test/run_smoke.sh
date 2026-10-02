@@ -1128,6 +1128,21 @@ ALLOW_UNROUTED=1
 run_case halo_fallback_off "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/halofallback.netlist.json \
   -l $IN/halofallback.lef -ndr $IN/halofallback_ndr.json -uu 1000 -reorder 30 -nohalofallback -viacost 0
 
+# 55c2. ongrid_crossover: strong_arm_latch placed by the exact CP-SAT placer; OUTP crosses its axis, so it is drawn
+#       from OUTN's mirror with a crossover. A clipped mirror piece 305 nm wide was a target whose centre access
+#       point sat 2.5 nm off the 5 nm grid -- a 200 nm via2 drawn at x 3762..3962, widened to 205 by the KLayout
+#       painter's grid snap (via2.1a_b). Every DEF coordinate must be on layers.json's ManufacturingGrid.
+LOGMUST="pair=OUTN,OUTP .*crossover"
+run_case ongrid_crossover "" -d $IN/layers_sky130_mfg.json -p $IN/ongrid_crossover.netlist.json \
+  -l $IN/ongrid_crossover.lef -ndr $IN/ongrid_crossover_ndr.json -uu 1000 -rsmt
+offgrid=$(grep -ho "( -\?[0-9]* -\?[0-9]* )" "$OUTROOT"/ongrid_crossover/*.def 2>/dev/null \
+          | awk '{ if ($2 % 5 || $3 % 5) c++ } END { print c + 0 }')
+if [ -n "$(ls "$OUTROOT"/ongrid_crossover/*.def 2>/dev/null)" ] && [ "$offgrid" = "0" ]; then
+  echo "PASS ongrid_crossover_def"; PASS=$((PASS+1))
+else
+  echo "FAIL ongrid_crossover_def : $offgrid off-grid DEF point(s)"; FAIL=$((FAIL+1)); ERRS="${ERRS}ongrid_crossover_def:offgrid=$offgrid;\n"
+fi
+
 # 55d. offcentre_target: ota2's PTAIL on MAGICAL's placement joins its routed tree. The tree was the larger set,
 #      so sources and targets swapped, and the off-centre target points kept a source's escape penalty as their
 #      cost -- visited, never entered. The path could not land on the tree's M3 wire and dropped a fifth cut, a
