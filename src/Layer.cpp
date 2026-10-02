@@ -27,6 +27,12 @@ LayerInfo::LayerInfo(const std::string& ljfile, const int uu) : _sbottom{nullptr
   } catch (const std::exception& e) {
     std::cerr << e.what() << std::endl;
   }
+  // Optional top-level manufacturing grid, in the same units as the layer
+  // widths: grid lines the router invents itself (corridor seeds, drawn
+  // corridor waypoints) are snapped onto it -- see Router::snapToMfg.
+  if (oj.is_object() && oj.contains("ManufacturingGrid") && oj["ManufacturingGrid"].is_number()) {
+    _mfgGrid = static_cast<int>(oj["ManufacturingGrid"]);
+  }
   auto itAbs = oj.find("Abstraction");
   if (itAbs != oj.end()) {
     for (auto& l : *itAbs) {

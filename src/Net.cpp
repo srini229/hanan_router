@@ -208,7 +208,8 @@ PortPairs Net::clockRouteOrder() const
 }
 
 
-static Geom::Rects outlineBoxes(const Geom::Rects& region, const int w, int* nholes = nullptr)
+static Geom::Rects outlineBoxes(const Geom::Rects& region, const int w, int* nholes = nullptr,
+                                const int grid = 0)
 {
   Geom::Rects edges;
   if (region.empty()) return edges;
@@ -216,7 +217,15 @@ static Geom::Rects outlineBoxes(const Geom::Rects& region, const int w, int* nho
   for (const auto& r : region) ps.insert(PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax()));
   PPolyWHs polys;
   ps.get(polys);
-  const int lo = w / 2, hi = w - lo;
+  // Straddles the edge: w/2 out, the rest in. On a manufacturing grid both
+  // halves round up to whole grid steps -- a 5-wide wall split 2/3 put its
+  // sides 2-3 units off sky130's 5 nm grid, every grid line derived from it
+  // inherited that, and routed wires came out off-grid (KLayout x.1b).
+  int lo = w / 2, hi = w - lo;
+  if (grid > 1) {
+    lo = std::max(grid, (lo + grid - 1) / grid * grid);
+    hi = std::max(grid, (hi + grid - 1) / grid * grid);
+  }
   auto wall = [&](auto first, auto last) {
     std::vector<Geom::Point> pts;
     for (auto it = first; it != last; ++it) {
@@ -454,7 +463,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         for (const auto& c : crects) corridor.emplace_back(bp::xl(c), bp::yl(c), bp::xh(c), bp::yh(c));
       }
       int nholes = 0;
-      const auto edges = outlineBoxes(corridor, RSMT_EDGE_WIDTH, &nholes);
+      const auto edges = outlineBoxes(corridor, RSMT_EDGE_WIDTH, &nholes, router.mfgGrid());
       if (!edges.empty()) {
         for (const auto& r : edges) {
           for (int z = router.minLayer(); z <= router.maxLayer(); ++z) ko[z].push_back(r);

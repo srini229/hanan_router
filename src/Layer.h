@@ -160,8 +160,10 @@ class LayerInfo {
     MetalLayer *_sbottom, *_stop, *_cbottom, *_ctop, *_pbottom, *_ptop;
     int _topMetal;
     bool _populated;
+    int _mfgGrid{0};   // layers.json "ManufacturingGrid" (DB units); 0 = none
   public:
     LayerInfo(const std::string& lj, const int uu);
+    int mfgGrid() const { return _mfgGrid; }
     ~LayerInfo();
     int getLayerIndex(const std::string& name) const
     {

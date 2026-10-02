@@ -1,5 +1,6 @@
 #ifndef ROUTER_H_
 #define ROUTER_H_
+#include <cmath>
 #include <unordered_set>
 #include <set>
 #include <unordered_map>
@@ -1154,8 +1155,17 @@ class Router {
       }
     }
     void addObstacles(const Geom::LayerRects& lr, const bool temp = false, const bool noCoverHoles = false);
-    void addSeedX(const int x) { _seedXCoords.insert(x); }
-    void addSeedY(const int y) { _seedYCoords.insert(y); }
+    // Corridor seed lines are placed at fractions of a band (Net.cpp
+    // seedCorridorGrid): arbitrary coordinates. Routes snap to grid lines, so
+    // an off-grid seed became an off-manufacturing-grid wire (KLayout x.1b).
+    int mfgGrid() const { return _lf.mfgGrid(); }
+    int snapToMfg(const int v) const {
+      const int g = _lf.mfgGrid();
+      if (g <= 1) return v;
+      return static_cast<int>(std::lround(static_cast<double>(v) / g)) * g;
+    }
+    void addSeedX(const int x) { _seedXCoords.insert(snapToMfg(x)); }
+    void addSeedY(const int y) { _seedYCoords.insert(snapToMfg(y)); }
     void setCorridorBands(const Geom::Rects& b) { _corridorBands = b; }
 
     void addSourceTargetShapes(const Geom::Rect& r, const int z, const bool src);
@@ -1361,8 +1371,8 @@ class Router {
       _netCapExtra.clear(); _zoneFull.clear(); _zoneHalf.clear(); _zoneWeight = 0; _hasNetExtra = false;
       _zoneXCoords.clear(); _zoneYCoords.clear();
     }
-    void addZoneLineX(const int x) { _zoneXCoords.insert(x); }
-    void addZoneLineY(const int y) { _zoneYCoords.insert(y); }
+    void addZoneLineX(const int x) { _zoneXCoords.insert(snapToMfg(x)); }
+    void addZoneLineY(const int y) { _zoneYCoords.insert(snapToMfg(y)); }
     double unitC(const int z) const;     // aF/um of layer z (layers.json UnitC), 0 where not given
     // a metal's cost per unit length before any net's NDR touches it: its UnitR, as CostFn sets it
     CostType baseRate(const int z) const;

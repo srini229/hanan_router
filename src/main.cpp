@@ -97,7 +97,10 @@ int main(int argc, char* argv[])
     return 1;
   }
   try {
-    Router::Router::_precision = prec.empty() ? 1 : std::stoi(prec);
+    // -r wins; otherwise layers.json's ManufacturingGrid, so pin access points
+    // and obstacle-ring grid lines land on the foundry grid by default
+    Router::Router::_precision = !prec.empty() ? std::stoi(prec)
+                                : (linfo.mfgGrid() > 1 ? linfo.mfgGrid() : 1);
   } catch (const std::exception& e) {
     CERR << "invalid -r precision '" << prec << "', using 1" << std::endl;
     Router::Router::_precision = 1;
