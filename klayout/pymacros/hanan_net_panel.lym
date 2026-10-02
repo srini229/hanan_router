@@ -17,9 +17,10 @@
  <dsl-interpreter-name/>
  <text><![CDATA[
 
-# A non-modal list of every labelled net in the open layout. Selecting nets
-# highlights them in the view; the buttons zoom to them or rip up the wires
-# the router painted for them.
+# A list of every labelled net in the current layout, docked into the main
+# window like the Layers / Cells panels (movable, tabbable, floatable; the
+# shortcut brings it back after closing). Selecting nets highlights them in
+# the view; the buttons zoom to them or rip up the wires the router painted.
 #
 # Tracing is KLayout's own NetTracer, seeded at every label of the net with
 # a connectivity built from layers.json's via stacks (ka.trace_nets, tested
@@ -34,8 +35,8 @@
 
 import importlib, os, shutil, sys
 import pya
-from pya import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
-                 QPushButton, QAbstractItemView)
+from pya import (Qt, QWidget, QDockWidget, QVBoxLayout, QHBoxLayout, QLabel,
+                 QListWidget, QPushButton, QAbstractItemView)
 
 TITLE = "Nets"
 MAX_MARKERS = 4000   # merged polygons per highlight; a view with more stalls
@@ -80,18 +81,23 @@ LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
     "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
 
 
-class NetPanel(QDialog):
-    def __init__(self, parent, view):
-        QDialog.__init__(self, parent)
-        self.view = view
+class NetPanel(QWidget):
+    """The panel's contents; lives in a QDockWidget on the main window. It
+    always works on the current view, so switching layout tabs is followed
+    (on_current_view_changed) instead of the panel holding on to the view it
+    was opened from."""
+
+    def __init__(self, parent=None):
+        QWidget.__init__(self, parent)
         self.markers = []
         self.nets = {}
         self.names = []
-        self.setWindowTitle(TITLE)
-        self.setModal(False)
+        self.marker_view = None
 
         lay = QVBoxLayout()
+        lay.setContentsMargins(4, 4, 4, 4)
         self.summary = QLabel("")
+        self.summary.setWordWrap(True)
         lay.addWidget(self.summary)
         self.list = QListWidget()
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -101,28 +107,20 @@ class NetPanel(QDialog):
 
         row = QHBoxLayout()
         for text, fn in (("Refresh", self.refresh), ("Zoom to", self.zoom),
-                         ("Rip up routed wires", self.rip_up), ("Close", self.close)):
+                         ("Rip up routed wires", self.rip_up)):
             b = QPushButton(text)
             b.clicked(lambda checked=False, fn=fn: fn())
             row.addWidget(b)
         lay.addLayout(row)
         self.setLayout(lay)
-        self.finished(lambda result: self.clear_markers())
-        self.resize(360, 420)
-        if parent is not None:   # along the right edge, clear of the drawing
-            g = parent.geometry
-            right = g.x + g.width
-            try:                 # a main window wider than the screen
-                s = pya.QApplication.desktop().availableGeometry(parent)
-                right = min(right, s.x + s.width)
-            except Exception:
-                pass
-            self.move(right - 380, g.y + 140)
-        self.refresh()
 
     # -- data -------------------------------------------------------------
+    def view(self):
+        return pya.LayoutView.current()
+
     def cellview(self):
-        cv = self.view.active_cellview()
+        v = self.view()
+        cv = v.active_cellview() if v is not None else None
         return cv if cv is not None and cv.is_valid() else None
 
     def refresh(self):
@@ -150,12 +148,14 @@ class NetPanel(QDialog):
         for m in self.markers:
             m._destroy()
         self.markers = []
+        self.marker_view = None
 
     def highlight(self):
         self.clear_markers()
         cv = self.cellview()
         if cv is None:
             return
+        self.marker_view = self.view()
         dbu = cv.layout().dbu
         region = pya.Region()
         for n in self.selected():
@@ -164,7 +164,7 @@ class NetPanel(QDialog):
         for p in region.merged().each():
             if len(self.markers) >= MAX_MARKERS:
                 break
-            m = pya.Marker(self.view)
+            m = pya.Marker(self.marker_view)
             m.set(p.to_dtype(dbu))
             m.color = 0xff00ff
             m.frame_color = 0xff00ff
@@ -179,7 +179,7 @@ class NetPanel(QDialog):
             for _li, p in self.nets[n]["polygons"]:
                 box += p.bbox()
         if cv is not None and not box.empty():
-            self.view.zoom_box(box.to_dtype(cv.layout().dbu).enlarged(1.0, 1.0))
+            self.view().zoom_box(box.to_dtype(cv.layout().dbu).enlarged(1.0, 1.0))
 
     def rip_up(self):
         cv = self.cellview()
@@ -190,11 +190,12 @@ class NetPanel(QDialog):
             pya.MessageBox.warning(TITLE, "The layout is open in viewer (read-only) mode; "
                                    "switch to editor mode first.", pya.MessageBox.Ok)
             return
-        self.view.transaction("rip up " + ", ".join(nets))
+        view = self.view()
+        view.transaction("rip up " + ", ".join(nets))
         try:
             removed = sum(ka.rip_up_net(cv.layout(), cv.cell, n) for n in nets)
         finally:
-            self.view.commit()
+            view.commit()
         self.refresh()
         pya.MainWindow.instance().message(
             f"Ripped up {removed} routed shape(s) of {', '.join(nets)}"
@@ -202,28 +203,38 @@ class NetPanel(QDialog):
                "Route All Nets (after this feature landed) carry a net tag"), 8000)
 
 
+def _on_view_changed():
+    app = pya.Application.instance()
+    dock = getattr(app, "_arjita_net_dock", None)
+    if dock is not None and dock.isVisible():
+        app._arjita_net_panel.refresh()
+
+
 mw = pya.Application.instance().main_window()
-view = pya.LayoutView.current()
 if ka is None:
     pya.MessageBox.warning(TITLE, "klayout_autocomplete.py not found: set $HANAN_ROUTER_DIR "
                            "to the hanan_router checkout.", pya.MessageBox.Ok)
 elif not os.path.isfile(LAYERS_JSON):
     pya.MessageBox.warning(TITLE, f"layers.json not found at {LAYERS_JSON} -- set "
                            "$HANAN_LAYERS_JSON.", pya.MessageBox.Ok)
-elif view is None:
-    pya.MessageBox.warning(TITLE, "No layout is open.", pya.MessageBox.Ok)
 else:
     app = pya.Application.instance()
-    old = getattr(app, "_arjita_net_panel", None)
-    if old is not None:
-        try:
-            old.clear_markers()
-            old.close()
-        except Exception:
-            pass
-    # Held on the application object so it isn't garbage-collected the
-    # moment this macro's script finishes.
-    app._arjita_net_panel = NetPanel(mw, view)
-    app._arjita_net_panel.show()
+    dock = getattr(app, "_arjita_net_dock", None)
+    if dock is None:
+        # A dock on the main window, like Layers / Cells: drag it to either
+        # side or the bottom, tab it with other panels, or float it out.
+        # Held on the application object so it outlives this macro run.
+        dock = QDockWidget(TITLE, mw)
+        dock.setObjectName("arjita_nets_dock")
+        panel = NetPanel(dock)
+        dock.setWidget(panel)
+        dock.visibilityChanged(lambda visible: None if visible else panel.clear_markers())
+        mw.addDockWidget(Qt.RightDockWidgetArea, dock)
+        mw.on_current_view_changed += _on_view_changed
+        app._arjita_net_dock = dock
+        app._arjita_net_panel = panel   # `dock.widget` is a property here, not a call
+    dock.show()
+    dock.raise_()
+    app._arjita_net_panel.refresh()
 ]]></text>
 </klayout-macro>
