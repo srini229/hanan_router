@@ -327,8 +327,11 @@ def build_router_inputs(work_dir, net_name, islands, obstacles_by_layer,
 
 def build_router_inputs_multi(work_dir, nets, obstacles_by_layer, layout_dbu,
                                uu, bbox_um, widths, corridor_pitch=None,
-                               corridor_guide_weight=None):
-    """build_router_inputs for several nets in one router pass."""
+                               corridor_guide_weight=None, symmetric_nets=None):
+    """build_router_inputs for several nets in one router pass.
+    `symmetric_nets` ([(net1, net2), ...]) become the module's NDR
+    symmetric_nets: the router routes net1, then net2 as its mirror image
+    (axis from the two nets' pins)."""
     to_router_units = lambda v: round(v * layout_dbu * uu)
     widths_layout_units = {name: w / uu / layout_dbu for name, w in widths.items()}
 
@@ -373,6 +376,10 @@ def build_router_inputs_multi(work_dir, nets, obstacles_by_layer, layout_dbu,
     }]
     if ndr_nets:
         ndr[0]["nets"] = ndr_nets
+    routed = {n for n, _islands, _c in nets}
+    pairs = [[a, b] for a, b in (symmetric_nets or ()) if a in routed and b in routed and a != b]
+    if pairs:
+        ndr[0]["symmetric_nets"] = pairs
 
     placement_path = os.path.join(work_dir, "autocomplete.netlist.json")
     ndr_path = os.path.join(work_dir, "autocomplete_ndr.json")
@@ -917,12 +924,28 @@ def all_net_names(layout, cell, labels):
     return sorted(names)
 
 
+def symmetric_nets_from_placement(placement_json):
+    """[(net1, net2), ...] the xschem flow matched as mirror-symmetric
+    (bench/circuits/net_symmetry.py) and wrote to its .sfp_pcells.json; [] if
+    there is no such file or it lists none."""
+    if not placement_json or not os.path.isfile(placement_json):
+        return []
+    try:
+        with open(placement_json) as f:
+            return [tuple(p[:2]) for p in json.load(f).get("symmetric_nets", [])]
+    except (OSError, ValueError):
+        return []
+
+
 def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
                              work_dir, uu=1000, margin_um=5.0, rsmt=True,
                              show_corridor=True,
                              waypoints_layer_spec=WAYPOINT_LAYER,
-                             corridor_pitch=None, corridor_guide_weight=None):
-    """Route several nets in one router pass, each optionally along its own drawn corridor."""
+                             corridor_pitch=None, corridor_guide_weight=None,
+                             symmetric_nets=None):
+    """Route several nets in one router pass, each optionally along its own
+    drawn corridor. `symmetric_nets` ([(net1, net2), ...]): pairs routed as
+    mirror images when both are in this pass."""
     metals, labels, vias, draw_by_name, widths = load_layers(layers_json)
 
     results = {}
@@ -1008,7 +1031,8 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
                         for net_name, islands in per_net_islands.items()]
     placement_path, ndr_path, lef_path = build_router_inputs_multi(
         work_dir, nets_for_router, obstacles_by_layer, dbu_um, uu, bbox_um,
-        widths, corridor_pitch, corridor_guide_weight)
+        widths, corridor_pitch, corridor_guide_weight,
+        symmetric_nets=[tuple(p[:2]) for p in (symmetric_nets or ())])
 
     # HANAN_DEBUG_NET=1 dumps a debug LEF for every net
     rc, log, routed_def, _debug_lef = run_router(

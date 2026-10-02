@@ -232,7 +232,10 @@ try:
         results = ka.complete_nets_on_layout(
             layout, cell, LAYERS_JSON, net_names, router_bin, work_dir,
             corridor_pitch=corridor_pitch,
-            corridor_guide_weight=corridor_guide_weight)
+            corridor_guide_weight=corridor_guide_weight,
+            # the live placement's matched net pairs, routed as mirror images
+            symmetric_nets=ka.symmetric_nets_from_placement(
+                getattr(pya.Application.instance(), "_sfp_placement_json", None)))
 finally:
     view.commit()
 
