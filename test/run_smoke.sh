@@ -1143,6 +1143,22 @@ else
   echo "FAIL ongrid_crossover_def : $offgrid off-grid DEF point(s)"; FAIL=$((FAIL+1)); ERRS="${ERRS}ongrid_crossover_def:offgrid=$offgrid;\n"
 fi
 
+# 55c3. self_symmetric: the same strong_arm_latch with CLK and TAIL declared self-symmetric about V:2.52 um
+#       (NDR self_symmetric_nets; every device on them is mirrored or centred on the axis). Each is routed as
+#       one half -- the pins on one side and those across the axis, clear of the mirrored obstacles -- plus
+#       that half's mirror, so its metal is its own mirror image.
+LOGMUST="self=CLK axis=V:2520 .*exact|self=TAIL axis=V:2520 .*exact|ROUTE_SUMMARY .* unrouted=0"
+run_case self_symmetric "" -d $IN/layers_sky130_mfg.json -p $IN/ongrid_crossover.netlist.json \
+  -l $IN/ongrid_crossover.lef -ndr $IN/selfsym_ndr.json -uu 1000 -rsmt
+for n in CLK TAIL; do
+  if python3 ./check_selfsym.py "$OUTROOT"/self_symmetric/*.def "$n" V:2520 >"$OUTROOT/self_symmetric_$n.log" 2>&1; then
+    echo "PASS self_symmetric_$n"; PASS=$((PASS+1))
+  else
+    echo "FAIL self_symmetric_$n : $(tail -1 "$OUTROOT/self_symmetric_$n.log")"; FAIL=$((FAIL+1))
+    ERRS="${ERRS}self_symmetric_$n:not-mirrored;\n"
+  fi
+done
+
 # 55d. offcentre_target: ota2's PTAIL on MAGICAL's placement joins its routed tree. The tree was the larger set,
 #      so sources and targets swapped, and the off-centre target points kept a source's escape penalty as their
 #      cost -- visited, never entered. The path could not land on the tree's M3 wire and dropped a fifth cut, a

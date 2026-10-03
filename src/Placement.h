@@ -155,6 +155,8 @@ class Net {
     const PinSet& virtualpins() const { return _vpins; }
     void addPin(const Pin* p) { _pins.insert(p); }
     void clearPins() { _pins.clear(); }
+    // route a subset of the pins (one half of a self-symmetric net), then put the full set back
+    void setPins(const PinSet& p) { _pins = p; }
     // a virtual pin for one routing call (the kept pieces of a symmetric partner's mirror); removeVirtualPin drops it
     const Pin* addTempVirtualPin(const Geom::LayerRects& r)
     {
@@ -366,6 +368,10 @@ class Module {
     // at x=pos, 2 = horizontal axis at y=pos (pos already in DB units).
     struct SymPair { Net* first; Net* second; int orient; int pos; };
     std::vector<SymPair> _sympairs;
+    // Self-symmetric net: its metal is its own mirror image. orient as above (0 = from the pins' bbox centre);
+    // pos2 is TWICE the axis coordinate in DB units, so an axis halfway between grid points stays exact.
+    struct SelfSym { Net* net; int orient; long pos2; };
+    std::vector<SelfSym> _selfsyms;
     // Multiplier on the cheapest per-DBU wire cost for the A* deviation penalty.
     double _devweight{4.0};
 
@@ -594,11 +600,20 @@ class Module {
       }
       _sympairs.push_back(SymPair{na, nb, orient, pos});
     }
+    void addSelfSymmetric(const std::string& name, const int orient, const long pos2)
+    {
+      Net* n = net(name);
+      if (n == nullptr) {
+        COUT << "self_symmetric_nets : skipping " << name << " -- not found in module " << _name << '\n';
+        return;
+      }
+      _selfsyms.push_back(SelfSym{n, orient, pos2});
+    }
     void setDeviationCost(const double w) { if (w >= 0) _devweight = w; }
 
     void route(Router::Router& r, const std::string& outdir);
 
-    bool hasSymPairs() const { return !_sympairs.empty(); }
+    bool hasSymPairs() const { return !_sympairs.empty() || !_selfsyms.empty(); }
     static std::chrono::nanoseconds writeTime, checkTime;   // every module's output writing and result checks
     // Nets still open after routing (routable, non-excluded, unrouted).
     int numUnrouted() const

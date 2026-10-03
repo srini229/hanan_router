@@ -218,3 +218,32 @@ class NotchFill(unittest.TestCase):
         n = ka.fill_notches(ly, top, per_layer, {"M2": (69, 20)}, {"M2": 320}, net_name="OUTP")
         self.assertGreater(n, 0)
         self.assertTrue(db.Region(top.begin_shapes_rec(m2)).merged().space_check(320).is_empty())
+
+
+class SelfSymmetricNets(unittest.TestCase):
+    """The xschem flow's self-symmetric nets ([net, axis, position nm] in its
+    .sfp_pcells.json) reach the router as NDR self_symmetric_nets with the
+    axis in microns."""
+
+    def test_read_from_the_placement(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.sfp_pcells.json")
+            with open(p, "w") as f:
+                json.dump({"self_symmetric_nets": [["CLK", "V", 2520], ["TAIL", "V"]]}, f)
+            self.assertEqual(ka.self_symmetric_nets_from_placement(p),
+                             [("CLK", "V", 2.52), ("TAIL", "V", None)])
+        self.assertEqual(ka.self_symmetric_nets_from_placement(None), [])
+
+    def test_written_to_the_router_ndr(self):
+        ly = db.Layout(); ly.dbu = 0.001
+        top = ly.create_cell("T"); m1 = ly.layer(68, 20)
+        top.shapes(m1).insert(db.Box(0, 0, 500, 300))
+        top.shapes(m1).insert(db.Box(4540, 0, 5040, 300))
+        islands = [{"M1": db.Region(db.Box(0, 0, 500, 300))}, {"M1": db.Region(db.Box(4540, 0, 5040, 300))}]
+        with tempfile.TemporaryDirectory() as d:
+            _p, ndr_path, _l = ka.build_router_inputs_multi(
+                d, [("CLK", islands, None), ("TAIL", islands, None)], {}, 0.001, 1000, (0, 0, 6, 1),
+                {"M1": 140}, self_symmetric_nets=[("CLK", "V", 2.52), ("TAIL", "V", None), ("GONE", "H", 1.0)])
+            with open(ndr_path) as f:
+                ndr = json.load(f)
+        self.assertEqual(ndr[0]["self_symmetric_nets"], [["CLK", {"V": 2.52}], ["TAIL"]])

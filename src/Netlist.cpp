@@ -678,6 +678,25 @@ void Netlist::readNDR(const std::string& ndrfile, const DRC::LayerInfo& lf)
               modit->second->addSymmetricPair(pr[0], pr[1], orient, pos);
             }
           }
+          it = m.find("self_symmetric_nets");
+          if (it != m.end()) {
+            // each entry : ["net"] or ["net", {"V": x}|{"H": y}]
+            for (auto& e : *it) {
+              if (!e.is_array() || e.size() < 1 || !e[0].is_string()) {
+                CERR << "self_symmetric_nets : entry must be [\"net\"] (with optional axis); skipping\n";
+                continue;
+              }
+              int orient = 0;
+              long pos2 = 0;   // twice the axis, DB units
+              if (e.size() >= 2 && e[1].is_object()) {
+                auto av = e[1].find("V");
+                auto ah = e[1].find("H");
+                if (av != e[1].end()) { orient = 1; pos2 = std::lround(2.0 * static_cast<double>(*av) * _uu); }
+                else if (ah != e[1].end()) { orient = 2; pos2 = std::lround(2.0 * static_cast<double>(*ah) * _uu); }
+              }
+              modit->second->addSelfSymmetric(e[0], orient, pos2);
+            }
+          }
         }
       }
     }

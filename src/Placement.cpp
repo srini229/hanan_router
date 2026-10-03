@@ -359,6 +359,57 @@ void Module::route(Router::Router& router, const std::string& outdir)
         for (auto& r : l.second) out[l.first].push_back(mirrorRect(r, vert, pos));
       return out;
     };
+    // the same about an axis given as twice its coordinate (self_symmetric_nets), exact on a half-grid axis
+    auto mirrorShapes2 = [&](const Geom::LayerRects& in, const bool vert, const long pos2) -> Geom::LayerRects {
+      Geom::LayerRects out;
+      for (auto& l : in)
+        for (auto& r : l.second)
+          out[l.first].push_back(vert ? Geom::Rect(pos2 - r.xmax(), r.ymin(), pos2 - r.xmin(), r.ymax())
+                                      : Geom::Rect(r.xmin(), pos2 - r.ymax(), r.xmax(), pos2 - r.ymin()));
+      return out;
+    };
+    std::unordered_map<const Net*, const SelfSym*> selfSymOf;
+    for (auto& ss : _selfsyms) {
+      selfSymOf[ss.net] = &ss;
+      symNets.insert(ss.net);
+    }
+    // every pin shape of the net, mirrored, lands on one of its pins (on its layer)
+    auto pinsMirrorOntoThemselves = [&](const Net* n, const bool vert, const long pos2) -> bool {
+      using namespace boost::polygon::operators;
+      std::map<int, PolySet> own;
+      Geom::LayerRects shapes;
+      for (auto& pin : n->pins())
+        for (auto& p : pin->ports())
+          for (auto& l : p->shapes())
+            for (auto& r : l.second) {
+              own[l.first] += PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax());
+              shapes[l.first].push_back(r);
+            }
+      for (auto& l : mirrorShapes2(shapes, vert, pos2))
+        for (auto& m : l.second) {
+          PolySet ms;
+          ms += PRect(m.xmin(), m.ymin(), m.xmax(), m.ymax());
+          auto it = own.find(l.first);
+          if (it == own.end() || bp::area(ms & it->second) <= 0) return false;
+        }
+      return true;
+    };
+    // a self-symmetric net's axis: as given, else its pins' bbox centre, vertical first; false if the pins do not
+    // mirror onto themselves about it
+    auto resolveSelfAxis = [&](const SelfSym& ss, bool& vert, long& pos2) -> bool {
+      const Geom::Rect& b = pinBBox(ss.net);
+      if (ss.orient != 0) {
+        vert = ss.orient == 1;
+        pos2 = ss.pos2;
+        return pinsMirrorOntoThemselves(ss.net, vert, pos2);
+      }
+      for (const bool v : {true, false}) {
+        vert = v;
+        pos2 = v ? static_cast<long>(b.xmin()) + b.xmax() : static_cast<long>(b.ymin()) + b.ymax();
+        if (pinsMirrorOntoThemselves(ss.net, vert, pos2)) return true;
+      }
+      return false;
+    };
     // Mirror axis for a pair: explicit override, else inferred from the two nets'
     // pin-bbox centres (the larger centre offset picks the axis orientation).
     auto resolveAxis = [&](const SymPair& sp, bool& vert, int& pos) {
@@ -406,6 +457,21 @@ void Module::route(Router::Router& router, const std::string& outdir)
         ita = std::find(order.begin(), order.end(), sp.first);
         order.insert(ita + 1, b);
       }
+      // with self-symmetric nets too, the symmetric nets go first -- pairs, then self-symmetric nets -- while the
+      // axis is free: a pair crossing it needs room there for its crossover, and a self-symmetric net, drawn as a
+      // half and its mirror, keeps exact symmetry around the pair. strong_arm_latch: with CLK and TAIL ahead of
+      // OUTN/OUTP, or VDD and VSS, OUTP's crossover did not close and the block took three attempts; in this
+      // order it routes in one. Without self-symmetric nets, or with a routing_order given, it is left as it was.
+      if (_selfsyms.empty() || !_routeorder.empty()) return;
+      NetsVec pairs, selfs, rest;
+      for (Net* n : order) {
+        bool inPair = false;
+        for (auto& sp : _sympairs) inPair |= (n == sp.first || n == sp.second);
+        (inPair ? pairs : selfSymOf.count(n) ? selfs : rest).push_back(n);
+      }
+      order = pairs;
+      order.insert(order.end(), selfs.begin(), selfs.end());
+      order.insert(order.end(), rest.begin(), rest.end());
     };
 
     // Generous super-set of a net's A* search box (pin bbox +50% + bloat*4); the
@@ -867,6 +933,61 @@ void Module::route(Router::Router& router, const std::string& outdir)
       return true;
     };
 
+    // -hardsym, a self-symmetric net: route one half -- the pins on one side of the axis and those across it --
+    // clear of the mirror of every obstacle, then add that half's mirror. The halves meet on the pins across the
+    // axis, so a net with none is routed as usual; so is one whose half does not route.
+    auto routeSelfSym = [&](size_t i, const SelfSym& ss, const Geom::LayerRects& routed,
+                            const Geom::LayerRects& unrouted, const Geom::LayerRects& obs) -> bool {
+      Net* n = nets[i];
+      bool vert; long pos2;
+      if (!n->routable() || !n->virtualpins().empty()) return false;
+      if (!resolveSelfAxis(ss, vert, pos2)) {
+        COUT << "self symmetry : " << n->name() << " : its pins do not mirror onto themselves"
+             << (ss.orient ? " about the given axis" : "") << "; routed as usual\n";
+        return false;
+      }
+      std::ostringstream ax;
+      ax << (vert ? "V:" : "H:") << pos2 / 2 << ((pos2 % 2) ? ".5" : "");
+      const PinSet full = n->pins();
+      PinSet half;
+      size_t across = 0;
+      for (auto* pin : full) {
+        bool lo = false, hi = false;
+        for (auto& p : pin->ports())
+          for (auto& l : p->shapes())
+            for (auto& r : l.second) {
+              lo |= 2L * (vert ? r.xmin() : r.ymin()) < pos2;
+              hi |= 2L * (vert ? r.xmax() : r.ymax()) > pos2;
+            }
+        if (lo) half.insert(pin);
+        if (lo && hi) ++across;
+      }
+      if (!across || half.size() < 2) {
+        COUT << "self symmetry : " << n->name() << " axis=" << ax.str()
+             << (across ? " : one pin, nothing to route on a side" : " : no pin across the axis")
+             << "; routed as usual\n";
+        return false;
+      }
+      Geom::LayerRects l1 = routed, l2 = unrouted, l3 = obs;
+      Geom::MergeLayerRects(l1, mirrorShapes2(routed, vert, pos2));
+      Geom::MergeLayerRects(l2, mirrorShapes2(unrouted, vert, pos2));
+      Geom::MergeLayerRects(l3, mirrorShapes2(obs, vert, pos2));
+      n->setPins(half);
+      n->route(router, l1, l2, l3, true, _uu, _bbox, _name);
+      n->setPins(full);
+      if (n->unrouted()) {
+        COUT << "self symmetry : " << n->name() << " axis=" << ax.str()
+             << " : its half does not route clear of the mirrored obstacles; routed as usual\n";
+        n->clearRoutes();
+        return false;
+      }
+      const Geom::LayerRects halfShapes = n->routeShapes();
+      n->setRoute(mirrorShapes2(halfShapes, vert, pos2), 2 * n->wirelength());
+      COUT << "SYMMETRY module=" << _name << " self=" << n->name() << " axis=" << ax.str() << " pins=" << full.size()
+           << " half=" << half.size() << " across=" << across << " mirrored=1 exact\n";
+      return true;
+    };
+
     auto routeBatch = [&](const std::vector<size_t>& batch,
                           const Geom::LayerRects& routedSnapshot,
                           const std::vector<Geom::LayerRects>& unroutedSets,
@@ -878,6 +999,9 @@ void Module::route(Router::Router& router, const std::string& outdir)
         router.setNetName(nets[i]->name());
         applyDebug(router, i);
         if (router.hardSymmetry()) {
+          auto ssit = selfSymOf.find(nets[i]);
+          if (ssit != selfSymOf.end() &&
+              routeSelfSym(i, *ssit->second, routedSnapshot, unroutedSets[0], obsSets[0])) return;
           auto fit = firstToPair.find(nets[i]);
           if (fit != firstToPair.end() && (canMirror(*fit->second) || canCrossMirror(*fit->second)) &&
               routeFirstExact(i, *fit->second, routedSnapshot, unroutedSets[0], obsSets[0])) return;
@@ -1019,7 +1143,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
 
     auto routeAllNets = [&](const bool addAdjObstacles) -> bool {
       enforceAvoidOrder(nets);
-      if (!_sympairs.empty()) enforceSymOrder(nets);
+      if (!_sympairs.empty() || !_selfsyms.empty()) enforceSymOrder(nets);
       COUT << "ROUTING_ORDER attempt=" << router.attemptNo()
            << " phase=" << (addAdjObstacles ? "adj-retry" : "base")
            << ' ' << Router::Router::attemptModeName(router.attemptNo()) << " : ";
@@ -1216,7 +1340,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
 
       auto normalize = [&](NetsVec o) -> NetsVec {
         enforceAvoidOrder(o);
-        if (!_sympairs.empty()) enforceSymOrder(o);
+        if (!_sympairs.empty() || !_selfsyms.empty()) enforceSymOrder(o);
         return o;
       };
       auto openTail = [&]() -> NetsVec {          // nets the live routes left open
