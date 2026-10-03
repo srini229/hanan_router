@@ -247,3 +247,21 @@ class SelfSymmetricNets(unittest.TestCase):
             with open(ndr_path) as f:
                 ndr = json.load(f)
         self.assertEqual(ndr[0]["self_symmetric_nets"], [["CLK", {"V": 2.52}], ["TAIL"]])
+
+
+class NeckFill(unittest.TestCase):
+    """A routed jog that meets a via pad over less than a wire width leaves a
+    neck in one net's metal, which m2.1 flags (strong_arm-style LDO, TAIL
+    beside an interleaved diff pair: 70 nm). fill_necks widens it."""
+
+    def test_widens_a_neck_and_tags_it(self):
+        ly = db.Layout(); ly.dbu = 0.001
+        top = ly.create_cell("T"); m2 = ly.layer(69, 20)
+        for b in [(19760, 11860, 19900, 15345), (19690, 15110, 19970, 15440),
+                  (19970, 15370, 20220, 15640), (19925, 15440, 20265, 15570), (20220, 15570, 36190, 15850)]:
+            top.shapes(m2).insert(db.Box(*b))
+        per_layer = {"M2": db.Region(top.begin_shapes_rec(m2)).merged()}
+        self.assertFalse(per_layer["M2"].width_check(140).is_empty())
+        n = ka.fill_necks(ly, top, per_layer, {"M2": (69, 20)}, {"M2": 140}, net_name="TAIL")
+        self.assertGreater(n, 0)
+        self.assertTrue(db.Region(top.begin_shapes_rec(m2)).merged().width_check(140).is_empty())

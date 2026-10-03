@@ -597,6 +597,62 @@ def fill_notches(layout, cell, per_layer, draw_by_name, min_space, uu=1000, net_
     return added
 
 
+def fill_necks(layout, cell, per_layer, draw_by_name, min_width, uu=1000, net_name=None, grid_um=None):
+    """Widen every place one net's own metal is narrower than the layer's
+    min width (`min_width`: {layer: width in layers.json units}); return how
+    many fill rects were added. Two routed pieces meeting over less than a
+    wire width leave such a neck (m2.1 flagged 70 nm where a jog met a via
+    pad). The fill is the edge pair's box grown to the min width about its
+    centre, snapped outward to the grid, tagged as this net's routing;
+    repeated until a pass adds nothing (NOTCH_FILL_PASSES)."""
+    grid = max(1, round((grid_um or MFG_GRID_UM) / layout.dbu))
+    scale = (1.0 / uu) / layout.dbu
+    added = 0
+    for lname, region in per_layer.items():
+        spec = draw_by_name.get(lname)
+        w = round(min_width.get(lname, 0) * scale)
+        if spec is None or w <= 0:
+            continue
+        idx = layout.layer(*spec)
+        metal = region.dup()
+        for _ in range(NOTCH_FILL_PASSES):
+            boxes = []
+            for ep in metal.merged().width_check(w).each():
+                b = ep.polygon(0).bbox()
+                boxes.append(db.Box(*legalize_rect(b.left, b.bottom, b.right, b.top, w, grid)))
+            for box in boxes:
+                shape = cell.shapes(idx).insert(box)
+                if net_name is not None:
+                    shape.set_property(ROUTE_NET_PROP, net_name)
+                metal.insert(box)
+            added += len(boxes)
+            if not boxes:
+                break
+    return added
+
+
+def close_net_gaps(layout, cell, metals, labels, vias, net_name, island, draw_by_name, all_by_layer,
+                   widths, uu=1000):
+    """After routing one net (its single `island`): fill its small enclosed
+    holes, then alternately its notches (narrower than min spacing) and
+    necks (narrower than min width), re-reading the net's metal each time --
+    one kind of fill can leave the other (a notch fill met a via pad over
+    70 nm on an LDO's TAIL: m2.1). Returns how many fill rects were added."""
+    added = fill_small_holes(layout, cell, island, draw_by_name, all_by_layer, uu, net_name=net_name)
+    for _ in range(NOTCH_FILL_PASSES):
+        isl, _layers = net_islands(layout, cell, metals, labels, vias, net_name)
+        if len(isl) != 1:
+            break
+        n = fill_notches(layout, cell, isl[0], draw_by_name, min_spaces(widths), uu, net_name=net_name)
+        isl, _layers = net_islands(layout, cell, metals, labels, vias, net_name)
+        if len(isl) == 1:
+            n += fill_necks(layout, cell, isl[0], draw_by_name, widths, uu, net_name=net_name)
+        added += n
+        if not n:
+            break
+    return added
+
+
 def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=1000,
                      net_name=None):
     """Fill the holes a completed net's own metal encloses, when small and empty; return how many.
@@ -842,10 +898,8 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
     obstacle_shapes = (paint_net_obstacles(layout, cell, debug_lef, draw_by_name, dbu_um)
                         if show_obstacles else 0)
     islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
-    holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu,
-                                     net_name=net_name)
-                    + fill_notches(layout, cell, islands2[0], draw_by_name, min_spaces(widths), uu,
-                                   net_name=net_name)
+    holes_filled = (close_net_gaps(layout, cell, metals, labels, vias, net_name, islands2[0],
+                                   draw_by_name, now_by_layer, widths, uu)
                     if len(islands2) == 1 else 0)
     return {"status": "completed" if len(islands2) == 1 else "still_broken",
             "holes_filled": holes_filled,
@@ -1086,10 +1140,8 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
         corridor_shapes = (paint_rsmt_corridor(layout, cell, routed_def, net_name, uu)
                             if rsmt and show_corridor else 0)
         islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
-        holes_filled = (fill_small_holes(layout, cell, islands2[0], draw_by_name, now_by_layer, uu,
-                                     net_name=net_name)
-                    + fill_notches(layout, cell, islands2[0], draw_by_name, min_spaces(widths), uu,
-                                   net_name=net_name)
+        holes_filled = (close_net_gaps(layout, cell, metals, labels, vias, net_name, islands2[0],
+                                       draw_by_name, now_by_layer, widths, uu)
                         if len(islands2) == 1 else 0)
         results[net_name] = {
             "status": "completed" if len(islands2) == 1 else "still_broken",
