@@ -350,3 +350,39 @@ class PlacementLvsNetlist(unittest.TestCase):
             "Netlists match uniquely with property errors.\n"
             " W circuit1: 1   circuit2: 10   (delta=164%, cutoff=1%)\n"
             "Final result: Circuits match uniquely.\nProperty errors were found.\n"))
+
+
+class MinSpacingFromLayers(unittest.TestCase):
+    """layers.json's MinSpacing is the spacing rule; pitch - width only
+    stands in without one. The router packs to MinSpacing, so the notch fill
+    must not 'close' gaps the router left legally (a 185 nm met1 gap filled
+    as a notch reached 110 nm from another net, m1.2 on strong_arm_latch)."""
+
+    def test_min_spaces_prefer_min_spacing(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "l.json")
+            with open(p, "w") as f:
+                json.dump({"Abstraction": [
+                    {"Layer": "M1", "GdsLayerNo": 68, "GdsDatatype": {"Draw": 20}, "Direction": "H",
+                     "Pitch": 340, "Width": 140, "MinSpacing": 150},
+                    {"Layer": "M2", "GdsLayerNo": 69, "GdsDatatype": {"Draw": 20}, "Direction": "V",
+                     "Pitch": 460, "Width": 140}]}, f)
+            ka.load_layers(p)
+            self.assertEqual(ka.min_spaces({"M1": 140, "M2": 140}), {"M1": 150, "M2": 320})
+
+
+class RegularizeCuts(unittest.TestCase):
+    """The router's crossover mirror can merge two same-net vias 30 nm apart
+    into one 0.15 x 0.18 cut (strong_arm_latch OUTP, via.1a_b). A cut bigger
+    than its layer's cut size becomes one cut of that size, centred on the
+    grid: both pads were sized around the two, so it stays enclosed."""
+
+    def test_oversized_cut_becomes_one_centred_cut(self):
+        rects = [("M1", 2080, 8580, 2340, 8930), ("V1", 2135, 8665, 2285, 8845), ("V1", 100, 100, 250, 250)]
+        out = ka.regularize_cuts(rects, {"V1": (150, 150)}, grid=5)
+        self.assertEqual(out, [("M1", 2080, 8580, 2340, 8930), ("V1", 2135, 8680, 2285, 8830), ("V1", 100, 100, 250, 250)])
+
+    def test_cut_sizes_come_from_layers_json(self):
+        ka.load_layers("/data1/scratch/signal_flow_placer/bench/primitives/lib/sky130.layers.json")
+        self.assertEqual(ka.cut_sizes()["V1"], (150, 150))
+        self.assertEqual(ka.cut_sizes()["V2"], (200, 200))

@@ -15,6 +15,8 @@ EPS = 1  # dbu; a zero-size probe box never counts as interacting in klayout
 
 _UNIT_R = {}  # layer -> mean sheet resistance, as the last load_layers read it; island_anchor ranks by it
 _PITCH = {}   # layer -> pitch in layers.json units, likewise; fill_small_holes sizes by it
+_MIN_SPACE = {}   # layer -> MinSpacing in layers.json units, likewise (the spacing rule, if given)
+_CUT_SIZE = {}    # via layer -> (WidthX, WidthY) of its cut, likewise
 
 
 def load_layers(path):
@@ -28,10 +30,16 @@ def load_layers(path):
         data = json.load(f)
     _UNIT_R.clear()
     _PITCH.clear()
+    _MIN_SPACE.clear()
+    _CUT_SIZE.clear()
     for e in data.get("Abstraction", []):
         name = e.get("Layer")
+        if "Stack" in e and isinstance(e.get("WidthX"), (int, float)) and isinstance(e.get("WidthY"), (int, float)):
+            _CUT_SIZE[name] = (e["WidthX"], e["WidthY"])
         if isinstance(e.get("Pitch"), (int, float)):
             _PITCH[name] = e["Pitch"]
+        if isinstance(e.get("MinSpacing"), (int, float)):
+            _MIN_SPACE[name] = e["MinSpacing"]
         if isinstance(e.get("UnitR"), dict) and "Mean" in e["UnitR"]:
             _UNIT_R[name] = e["UnitR"]["Mean"]
         gno = e.get("GdsLayerNo")
@@ -550,10 +558,13 @@ MIN_HOLE_UM2 = 0.14  # sky130's minimum met1/met2 enclosed area; larger layers s
 
 
 def min_spaces(widths, uu=1000):
-    """{layer: min same-layer spacing in layers.json units}: pitch - width,
-    never below the width -- a conservative stand-in where layers.json
-    carries no explicit spacing (sky130 M1: 200 here vs the 140 rule)."""
-    return {l: max(_PITCH.get(l, 0) - w, w) for l, w in widths.items()}
+    """{layer: min same-layer spacing in layers.json units}: the layer's
+    MinSpacing -- the rule, which the router also packs to -- else pitch -
+    width, never below the width, as a conservative stand-in (sky130 M1: 200
+    vs the 140 rule). With the router at MinSpacing, the stand-in made the
+    notch fill bridge gaps the router left legally."""
+    return {l: (_MIN_SPACE[l] if l in _MIN_SPACE else max(_PITCH.get(l, 0) - w, w))
+            for l, w in widths.items()}
 
 
 NOTCH_FILL_PASSES = 4
@@ -766,6 +777,31 @@ def legalize_rect(x0, y0, x1, y1, min_w, grid):
     return snap_dn(x0), snap_dn(y0), snap_up(x1), snap_up(y1)
 
 
+def cut_sizes():
+    """{via layer: (cut width x, y)} as the last load_layers read them."""
+    return dict(_CUT_SIZE)
+
+
+def regularize_cuts(rects, sizes, grid=5):
+    """`rects` with every cut bigger than its layer's cut size (`sizes`: {via
+    layer: (w, h)}) replaced by one cut of that size, centred and snapped
+    down to `grid`. The router's crossover mirror merged two same-net vias
+    30 nm apart into one 0.15 x 0.18 cut (strong_arm_latch's OUTP,
+    via.1a_b); both pads were sized around the two, so the centred one stays
+    enclosed. Cuts of the right size, and via arrays' cuts, pass as they are."""
+    out = []
+    for r in rects:
+        layer, x0, y0, x1, y1 = r
+        size = sizes.get(layer)
+        if size and x1 - x0 >= size[0] and y1 - y0 >= size[1] and (x1 - x0, y1 - y0) != tuple(size):
+            w, h = size
+            nx0 = (x0 + x1 - w) // 2 // grid * grid
+            ny0 = (y0 + y1 - h) // 2 // grid * grid
+            r = (layer, nx0, ny0, nx0 + w, ny0 + h)
+        out.append(r)
+    return out
+
+
 def drop_touching_cuts(rects, cut_layers):
     """`rects` ([(layer, x0, y0, x1, y1)], one net) without the cuts that touch
     or overlap an earlier, different cut on their layer: two such cuts merge
@@ -795,6 +831,7 @@ def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu, min_wi
     inserted, adjusted = 0, []
     rects = def_net_rects(def_path, net_name)
     cuts = {n for n in draw_by_name if n.startswith("V") and n[1:].isdigit()}
+    rects = regularize_cuts(rects, cut_sizes())
     for layer_name, x0, y0, x1, y1 in drop_touching_cuts(rects, cuts):
         spec = draw_by_name.get(layer_name)
         if spec is None:

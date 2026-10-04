@@ -463,9 +463,17 @@ Router::Router(const DRC::LayerInfo& lf) : _cf{lf}, _sol{nullptr}, _minLayer{INT
       auto mlayer = static_cast<DRC::MetalLayer*>(layers[i]);
       _widthx.push_back(mlayer->width());
       _widthy.push_back(mlayer->width());
-      _spacex.push_back(mlayer->space());
-      _spacey.push_back(mlayer->space());
-      const int drcs = std::max(mlayer->space(), mlayer->minSpace());
+      // MinSpacing below the pitch's spacing is the real rule: route to it.
+      // Packing at pitch - width instead (sky130 met2 0.46 - 0.14 = 0.32 um,
+      // the rule 0.14) ruled out every legal via1 beside a narrow FET's met2
+      // S/D bars and sent an inverter's input round the cell. Above it, keep
+      // routing at the pitch's spacing and warn (below).
+      const int routeSpace = (mlayer->minSpace() > 0 && mlayer->minSpace() < mlayer->space())
+                                 ? mlayer->minSpace() : mlayer->space();
+      _spacex.push_back(routeSpace);
+      _spacey.push_back(routeSpace);
+      const int drcs = (mlayer->minSpace() > 0 && mlayer->minSpace() < mlayer->space())
+                           ? mlayer->minSpace() : std::max(mlayer->space(), mlayer->minSpace());
       _drcspacex.push_back(drcs);
       _drcspacey.push_back(drcs);
       if (mlayer->minSpace() > mlayer->space()) {
