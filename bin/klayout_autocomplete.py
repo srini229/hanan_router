@@ -1089,6 +1089,47 @@ def symmetric_nets_from_placement(placement_json):
         return []
 
 
+def placement_lvs_netlist(placement_json, top=None):
+    """The netlist the xschem flow's placement must match in LVS: its
+    "lvs_netlist" (the schematic netlist plus the dummies finger arrays and
+    interleaved cells carry), else <top>.lvs.sp beside the placement JSON;
+    None if neither exists, or if the placement is of another `top` (one
+    KLayout serves every xschem save). xschem's own netlist lacks those
+    dummies (the user's LDO failed LVS on one floating dummy PMOS given
+    ldo.spice), and an old one has old sizes (the user's latch: W 1 vs 10)."""
+    if not placement_json or not os.path.isfile(placement_json):
+        return None
+    try:
+        with open(placement_json) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if top is not None and data.get("top") not in (None, top):
+        return None
+    cand = [data.get("lvs_netlist")]
+    if data.get("top"):
+        cand.append(os.path.join(os.path.dirname(placement_json), f"{data['top']}.lvs.sp"))
+    return next((c for c in cand if c and os.path.isfile(c)), None)
+
+
+def lvs_failure_lines(comp_out_text, limit=12):
+    """The comp.out lines saying why LVS failed (mismatch counts, property
+    errors with their values, pin trouble); [] when it matched."""
+    if lvs_matched(comp_out_text):
+        return []
+    keys = ("mismatch", "property errors", "circuit1:", "no matching", "final result", "do not match")
+    return [l for l in comp_out_text.splitlines() if any(k in l.lower() for k in keys)][:limit]
+
+
+def lvs_matched(comp_out_text):
+    """True if a netgen comp.out says the circuits match uniquely AND lists
+    no property errors -- netgen prints "Circuits match uniquely." even when
+    every W differs (the user's latch against a stale netlist: W 1 vs 10)."""
+    lines = comp_out_text.splitlines()
+    return (any("Final result: Circuits match uniquely." in l for l in lines)
+            and not any("property errors" in l.lower() for l in lines))
+
+
 def self_symmetric_nets_from_placement(placement_json):
     """[(net, "V"|"H", axis um or None), ...]: the nets the xschem flow found
     mirroring onto themselves ([net, axis, position nm] in its

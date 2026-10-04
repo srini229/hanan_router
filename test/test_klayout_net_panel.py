@@ -308,3 +308,45 @@ class MinAreaFill(unittest.TestCase):
         self.assertEqual(areas["M3"], 240000)
         self.assertEqual(areas["M1"], 83000)
 
+
+class PlacementLvsNetlist(unittest.TestCase):
+    """The netlist a placement must match is its own LVS netlist (the
+    schematic plus the dummies the arrays carry), not xschem's netlist: the
+    user's LDO failed LVS on one floating dummy PMOS when given ldo.spice."""
+
+    def test_from_the_placement_json_else_beside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            pj = os.path.join(d, "ldo_placed.sfp_pcells.json")
+            lvs = os.path.join(d, "ldo.lvs.sp")
+            open(lvs, "w").write(".subckt ldo\n.ends\n")
+            with open(pj, "w") as f:
+                json.dump({"top": "ldo", "lvs_netlist": lvs}, f)
+            self.assertEqual(ka.placement_lvs_netlist(pj), lvs)
+            with open(pj, "w") as f:                       # an older placement: no key
+                json.dump({"top": "ldo"}, f)
+            self.assertEqual(ka.placement_lvs_netlist(pj), lvs)
+            self.assertEqual(ka.placement_lvs_netlist(pj, top="ldo"), lvs)
+            self.assertIsNone(ka.placement_lvs_netlist(pj, top="comparator"))  # another layout open
+            os.remove(lvs)
+            self.assertIsNone(ka.placement_lvs_netlist(pj))
+        self.assertIsNone(ka.placement_lvs_netlist(None))
+
+    def test_why_lvs_failed(self):
+        text = ("Netlists match uniquely with property errors.\n"
+                "sky130_fd_pr__nfet_01v8:MTAIL1 vs. sky130_fd_pr__nfet_01v8:3:\n"
+                " W circuit1: 2   circuit2: 160   (delta=195%, cutoff=1%)\n"
+                "Final result: Circuits match uniquely.\nProperty errors were found.\n")
+        why = ka.lvs_failure_lines(text)
+        self.assertIn("Netlists match uniquely with property errors.", why)
+        self.assertIn(" W circuit1: 2   circuit2: 160   (delta=195%, cutoff=1%)", why)
+        self.assertEqual(ka.lvs_failure_lines("Final result: Circuits match uniquely.\n"), [])
+
+    def test_the_magic_lvs_verdict(self):
+        self.assertTrue(ka.lvs_matched("...\nFinal result: Circuits match uniquely.\n"))
+        self.assertFalse(ka.lvs_matched("Netlists do not match.\nFinal result: Top level cell failed pin matching.\n"))
+        # the user's strong_arm_latch against a stale netlist (old sizes):
+        # netgen says "match uniquely" -- then lists W property errors
+        self.assertFalse(ka.lvs_matched(
+            "Netlists match uniquely with property errors.\n"
+            " W circuit1: 1   circuit2: 10   (delta=164%, cutoff=1%)\n"
+            "Final result: Circuits match uniquely.\nProperty errors were found.\n"))

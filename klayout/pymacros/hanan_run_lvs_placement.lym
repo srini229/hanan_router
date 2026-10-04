@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<klayout-macro>
+ <description>Run Magic LVS (placement)</description>
+ <version/>
+ <category>pymacros</category>
+ <prolog/>
+ <epilog/>
+ <doc/>
+ <autorun>false</autorun>
+ <autorun-early>false</autorun-early>
+ <shortcut/>
+ <show-in-menu>true</show-in-menu>
+ <group-name>Sky130</group-name>
+ <menu-path>Sky130>end("Sky130").end</menu-path>
+ <interpreter>python</interpreter>
+ <dsl-interpreter-name/>
+ <text><![CDATA[
+# Magic LVS of the layout AS IT IS IN KLAYOUT against the netlist the
+# xschem flow's placement must match.
+#
+# "Run Magic LVS" (the course macro) runs on the layout file saved on disk
+# -- after Route All Nets that is still the unrouted placement unless you
+# saved -- and asks for a *.spice netlist, where xschem's own netlist lacks
+# the dummies finger arrays and interleaved cells carry (the user's LDO
+# failed LVS on one floating dummy PMOS) and an old one has old sizes (the
+# user's latch: W 1 vs 10, which netgen still calls "match uniquely" before
+# listing the property errors). This one:
+#   1. writes the current layout (routing included) to <work>/<top>_lvs.gds
+#   2. takes the placement's LVS netlist (klayout_autocomplete.
+#      placement_lvs_netlist); asks only if there is none
+#   3. runs /cad/share/pdk/scripts/run_magic_lvs.sh there, shows the verdict
+#      (property errors count as a failure) and why
+import importlib, os, shutil, subprocess, sys
+import pya
+
+
+def _find_bindir():
+    cands = []
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    if d:
+        cands += [os.path.join(d, "bin"), d]
+    exe = shutil.which("hanan_router")
+    if exe:
+        rd = os.path.dirname(os.path.realpath(exe))
+        cands += [os.path.join(rd, "bin"), rd]
+    for c in cands:
+        if os.path.isfile(os.path.join(c, "klayout_autocomplete.py")):
+            return c
+    return None
+
+
+bindir = _find_bindir()
+if bindir and bindir not in sys.path:
+    sys.path.append(bindir)
+try:
+    import klayout_autocomplete as ka
+    importlib.reload(ka)
+except ImportError:
+    pya.MessageBox.critical("Run Magic LVS (placement)",
+                            "klayout_autocomplete.py not found: expected in $HANAN_ROUTER_DIR/bin "
+                            "or next to the hanan_router binary.", pya.MessageBox.Ok)
+    sys.exit(0)
+
+LVS_SCRIPT = os.environ.get("MAGIC_LVS_SCRIPT", "/cad/share/pdk/scripts/run_magic_lvs.sh")
+mw = pya.Application.instance().main_window()
+view = mw.current_view()
+if view is None or view.active_cellview().layout() is None:
+    pya.MessageBox.warning("Run Magic LVS (placement)", "No layout is open.", pya.MessageBox.Ok)
+    sys.exit(0)
+cv = view.active_cellview()
+layout = cv.layout()
+top = cv.cell.name if cv.cell is not None else layout.top_cell().name
+
+placement_json = getattr(pya.Application.instance(), "_sfp_placement_json", None)
+netlist = ka.placement_lvs_netlist(placement_json, top)
+if netlist is None and cv.filename():
+    beside = os.path.join(os.path.dirname(cv.filename()), f"{top}.lvs.sp")
+    netlist = beside if os.path.isfile(beside) else None
+if netlist is None:
+    netlist = pya.FileDialog.ask_open_file_name(
+        "Schematic netlist (the placement's <top>.lvs.sp carries the array dummies)", ".",
+        "SPICE (*.sp *.spice *.cir)")
+    if not netlist or not os.path.isfile(netlist):
+        sys.exit(0)
+
+work = os.path.dirname(netlist)
+gds = os.path.join(work, f"{top}_lvs.gds")
+layout.write(gds)
+
+try:
+    subprocess.run(["rm", "-f", "comp.out"], cwd=work)
+    proc = subprocess.run([LVS_SCRIPT, gds, netlist, top], cwd=work, capture_output=True, text=True)
+except OSError as exc:
+    pya.MessageBox.critical("Run Magic LVS (placement)", f"{LVS_SCRIPT}: {exc}", pya.MessageBox.Ok)
+    sys.exit(0)
+comp = os.path.join(work, "comp.out")
+text = open(comp).read() if os.path.isfile(comp) else (proc.stdout + proc.stderr)[-4000:]
+files = f"Layout (as in KLayout): {gds}\nNetlist: {netlist}\nReport: {comp}"
+if ka.lvs_matched(text):
+    pya.MessageBox.info("Run Magic LVS (placement)", f"Circuits match uniquely.\n\n{files}", pya.MessageBox.Ok)
+else:
+    why = "\n".join(ka.lvs_failure_lines(text)) or text[-1500:]
+    pya.MessageBox.warning("Run Magic LVS (placement)", f"LVS FAILED\n\n{why}\n\n{files}", pya.MessageBox.Ok)
+ ]]></text>
+</klayout-macro>
