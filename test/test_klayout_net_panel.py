@@ -265,3 +265,19 @@ class NeckFill(unittest.TestCase):
         n = ka.fill_necks(ly, top, per_layer, {"M2": (69, 20)}, {"M2": 140}, net_name="TAIL")
         self.assertGreater(n, 0)
         self.assertTrue(db.Region(top.begin_shapes_rec(m2)).merged().width_check(140).is_empty())
+
+
+class TouchingCuts(unittest.TestCase):
+    """Two cuts of one net on one via layer that touch but differ merge into
+    a non-rectangular cut (via.1a on strong_arm_latch's OUTP crossover: two
+    via1 15 nm apart in y, abutting in x). The second is dropped -- both sit
+    in the net's own overlapping metal, one carries the connection."""
+
+    def test_a_touching_cut_is_dropped(self):
+        rects = [("M1", -330, 9700, 70, 9970), ("V1", -130, 9755, 20, 9905), ("V1", -280, 9770, -130, 9920),
+                 ("V1", 2000, 9755, 2150, 9905), ("V1", 2000, 9755, 2150, 9905)]
+        kept = ka.drop_touching_cuts(rects, {"V1"})
+        cuts = [r for r in kept if r[0] == "V1"]
+        self.assertEqual(cuts, [("V1", -130, 9755, 20, 9905), ("V1", 2000, 9755, 2150, 9905),
+                                ("V1", 2000, 9755, 2150, 9905)])            # identical repeats are harmless
+        self.assertIn(("M1", -330, 9700, 70, 9970), kept)

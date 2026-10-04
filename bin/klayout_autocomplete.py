@@ -708,6 +708,24 @@ def legalize_rect(x0, y0, x1, y1, min_w, grid):
     return snap_dn(x0), snap_dn(y0), snap_up(x1), snap_up(y1)
 
 
+def drop_touching_cuts(rects, cut_layers):
+    """`rects` ([(layer, x0, y0, x1, y1)], one net) without the cuts that touch
+    or overlap an earlier, different cut on their layer: two such cuts merge
+    into one non-rectangular cut (via.1a). Both sit in the net's own,
+    overlapping metal, so the first carries the connection. Identical repeats
+    stay (they merge into one legal cut)."""
+    kept, out = {}, []
+    for r in rects:
+        layer, x0, y0, x1, y1 = r
+        if layer in cut_layers:
+            if any(k != (x0, y0, x1, y1) and x0 <= k[2] and k[0] <= x1 and y0 <= k[3] and k[1] <= y1
+                   for k in kept.get(layer, [])):
+                continue
+            kept.setdefault(layer, []).append((x0, y0, x1, y1))
+        out.append(r)
+    return out
+
+
 def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu, min_widths=None):
     """Insert the routed geometry for `net_name` from a DEF into `cell`.
 
@@ -717,7 +735,9 @@ def paint_routed_def(layout, cell, def_path, net_name, draw_by_name, dbu, min_wi
     scale = (1.0 / dbu) / layout.dbu
     grid = max(1, round(MFG_GRID_UM / layout.dbu))
     inserted, adjusted = 0, []
-    for layer_name, x0, y0, x1, y1 in def_net_rects(def_path, net_name):
+    rects = def_net_rects(def_path, net_name)
+    cuts = {n for n in draw_by_name if n.startswith("V") and n[1:].isdigit()}
+    for layer_name, x0, y0, x1, y1 in drop_touching_cuts(rects, cuts):
         spec = draw_by_name.get(layer_name)
         if spec is None:
             continue
