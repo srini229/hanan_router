@@ -632,25 +632,83 @@ def fill_necks(layout, cell, per_layer, draw_by_name, min_width, uu=1000, net_na
 
 
 def close_net_gaps(layout, cell, metals, labels, vias, net_name, island, draw_by_name, all_by_layer,
-                   widths, uu=1000):
+                   widths, uu=1000, min_areas=None):
     """After routing one net (its single `island`): fill its small enclosed
     holes, then alternately its notches (narrower than min spacing) and
     necks (narrower than min width), re-reading the net's metal each time --
     one kind of fill can leave the other (a notch fill met a via pad over
-    70 nm on an LDO's TAIL: m2.1). Returns how many fill rects were added."""
+    70 nm on an LDO's TAIL: m2.1) -- and pieces under their layer's min area
+    (`min_areas`, load_min_areas) grown. Returns how many fill rects were added."""
     added = fill_small_holes(layout, cell, island, draw_by_name, all_by_layer, uu, net_name=net_name)
     for _ in range(NOTCH_FILL_PASSES):
         isl, _layers = net_islands(layout, cell, metals, labels, vias, net_name)
         if len(isl) != 1:
             break
         n = fill_notches(layout, cell, isl[0], draw_by_name, min_spaces(widths), uu, net_name=net_name)
-        isl, _layers = net_islands(layout, cell, metals, labels, vias, net_name)
+        isl, layers_now = net_islands(layout, cell, metals, labels, vias, net_name)
         if len(isl) == 1:
             n += fill_necks(layout, cell, isl[0], draw_by_name, widths, uu, net_name=net_name)
+        if min_areas and len(isl) == 1:
+            isl, layers_now = net_islands(layout, cell, metals, labels, vias, net_name)
+            foreign = {l: (layers_now.get(l, db.Region()) - own).merged() for l, own in isl[0].items()}
+            n += fill_min_area(layout, cell, isl[0], draw_by_name, min_areas, foreign, min_spaces(widths),
+                               uu, net_name=net_name)
         added += n
         if not n:
             break
     return added
+
+
+def load_min_areas(layers_json):
+    """{metal layer: min area (layers.json units squared)} from its MinArea
+    entries (sky130: met3 0.24 um2 -> 240000); layers without one are left out."""
+    with open(layers_json) as f:
+        data = json.load(f)
+    return {a["Layer"]: a["MinArea"] for a in data.get("Abstraction", []) if "MinArea" in a}
+
+
+def fill_min_area(layout, cell, per_layer, draw_by_name, min_area, foreign_by_layer, min_space,
+                  uu=1000, net_name=None, grid_um=None):
+    """Grow every piece of one net's metal smaller than its layer's min area
+    (`min_area`: {layer: area}) to that area; return how many were grown. A
+    via pad alone on a layer is the usual case (strong_arm_latch's CLK through
+    met3: 0.13 um2 against 0.24, m3.6). Tried in turn: stretched along x, along
+    y (both centred), squared up -- the first that keeps `min_space` from
+    `foreign_by_layer` (other nets' metal) wins; none: left as it is."""
+    grid = max(1, round((grid_um or MFG_GRID_UM) / layout.dbu))
+    scale = (1.0 / uu) / layout.dbu
+    snap_dn = lambda v: int((v // grid) * grid)
+    snap_up = lambda v: int(-((-v) // grid) * grid)
+    grown = 0
+    for lname, region in per_layer.items():
+        spec = draw_by_name.get(lname)
+        area = min_area.get(lname, 0) * scale * scale
+        if spec is None or area <= 0:
+            continue
+        sp = round(min_space.get(lname, 0) * scale)
+        foreign = foreign_by_layer.get(lname, db.Region())
+        keep_out = foreign.sized(sp) if sp > 0 else foreign
+        idx = layout.layer(*spec)
+        for poly in region.merged().each():
+            if poly.area() >= area:
+                continue
+            b = poly.bbox()
+            w, h = b.width(), b.height()
+            cx2, cy2 = b.left + b.right, b.bottom + b.top          # twice the centre
+            side = max(w, h, area ** 0.5)
+            want = [(area / h, h), (w, area / w), (side, side)]
+            for ww, hh in want:
+                ww, hh = max(ww, w), max(hh, h)
+                box = db.Box(snap_dn((cx2 - ww) / 2), snap_dn((cy2 - hh) / 2),
+                             snap_up((cx2 + ww) / 2), snap_up((cy2 + hh) / 2))
+                if box.area() < area or not (db.Region(box) & keep_out).is_empty():
+                    continue
+                shape = cell.shapes(idx).insert(box)
+                if net_name is not None:
+                    shape.set_property(ROUTE_NET_PROP, net_name)
+                grown += 1
+                break
+    return grown
 
 
 def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=1000,
@@ -919,7 +977,7 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
                         if show_obstacles else 0)
     islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
     holes_filled = (close_net_gaps(layout, cell, metals, labels, vias, net_name, islands2[0],
-                                   draw_by_name, now_by_layer, widths, uu)
+                                   draw_by_name, now_by_layer, widths, uu, load_min_areas(layers_json))
                     if len(islands2) == 1 else 0)
     return {"status": "completed" if len(islands2) == 1 else "still_broken",
             "holes_filled": holes_filled,
@@ -1161,7 +1219,7 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
                             if rsmt and show_corridor else 0)
         islands2, now_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
         holes_filled = (close_net_gaps(layout, cell, metals, labels, vias, net_name, islands2[0],
-                                       draw_by_name, now_by_layer, widths, uu)
+                                       draw_by_name, now_by_layer, widths, uu, load_min_areas(layers_json))
                         if len(islands2) == 1 else 0)
         results[net_name] = {
             "status": "completed" if len(islands2) == 1 else "still_broken",

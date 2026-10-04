@@ -281,3 +281,30 @@ class TouchingCuts(unittest.TestCase):
         self.assertEqual(cuts, [("V1", -130, 9755, 20, 9905), ("V1", 2000, 9755, 2150, 9905),
                                 ("V1", 2000, 9755, 2150, 9905)])            # identical repeats are harmless
         self.assertIn(("M1", -330, 9700, 70, 9970), kept)
+
+
+class MinAreaFill(unittest.TestCase):
+    """A via pad alone on a layer is often under that layer's min area
+    (strong_arm_latch's CLK passing M2-M3-M4: met3 pads of 0.13 um2 against
+    0.24 -- m3.6). fill_min_area grows it, away from other nets' metal."""
+
+    def test_grows_a_small_pad_clear_of_a_neighbour(self):
+        ly = db.Layout(); ly.dbu = 0.001
+        top = ly.create_cell("T"); m3 = ly.layer(70, 20)
+        pad = db.Box(5520, 6710, 5860, 7100)
+        top.shapes(m3).insert(pad)
+        foreign = db.Region(db.Box(6200, 6000, 7000, 7800))       # another net 340 nm to the right
+        n = ka.fill_min_area(ly, top, {"M3": db.Region(pad)}, {"M3": (70, 20)}, {"M3": 240000},
+                             {"M3": foreign}, {"M3": 300}, net_name="CLK")
+        self.assertEqual(n, 1)
+        own = db.Region(top.begin_shapes_rec(m3)).merged()
+        self.assertGreaterEqual(own.area(), 240000)
+        self.assertTrue((own.sized(299) & foreign).is_empty())    # still 300 nm from the neighbour
+        tagged = [s for s in top.shapes(m3).each() if s.property(ka.ROUTE_NET_PROP) == "CLK"]
+        self.assertEqual(len(tagged), 1)
+
+    def test_min_areas_come_from_layers_json(self):
+        areas = ka.load_min_areas("/data1/scratch/signal_flow_placer/bench/primitives/lib/sky130.layers.json")
+        self.assertEqual(areas["M3"], 240000)
+        self.assertEqual(areas["M1"], 83000)
+
