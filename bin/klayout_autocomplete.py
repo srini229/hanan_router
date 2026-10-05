@@ -99,19 +99,38 @@ def label_hits(layout, cell, layer_spec, text):
             if txt == text]
 
 
+# Device markers whose metal is the device, not wiring: a sky130 spiral
+# inductor (82/24) joins its a, b and centre tap in one coil, so as wiring it
+# would make them one net and let a route land on the coil. Metal under these
+# joins no net; it stays an obstacle (all_by_layer).
+DEVICE_MARKERS = ((82, 24),)
+
+
+def device_keepout(layout, cell):
+    """The DEVICE_MARKERS area: an obstacle on every metal layer -- nothing
+    routes over (or under) an inductor; its pins sit outside the marker."""
+    out = db.Region()
+    for spec in DEVICE_MARKERS:
+        out += metal_region(layout, cell, spec)
+    return out.merged()
+
+
 class _Conductors:
     """The layout's conductors: metal polygons joined on one layer by contact and across layers only by a
-    via cut of that layer pair. Shapes on different layers that merely overlap in plan view stay apart."""
+    via cut of that layer pair. Shapes on different layers that merely overlap in plan view stay apart.
+    Metal under a DEVICE_MARKERS shape is no conductor (but in all_by_layer, as an obstacle)."""
 
     def __init__(self, layout, cell, metals, vias):
         self.all_by_layer = {name: metal_region(layout, cell, spec) for name, spec in metals.items()}
+        device = device_keepout(layout, cell)
         self.order = list(metals)
         self.nodes = []                                   # (layer, polygon)
         for name, region in self.all_by_layer.items():
-            self.nodes += [(name, p) for p in region.merged().each()]
+            self.nodes += [(name, p) for p in (region - device if not device.is_empty() else region).merged().each()]
         n_metal = len(self.nodes)
         for vname, gno, dt, _a, _b in vias:
-            self.nodes += [(vname, p) for p in metal_region(layout, cell, (gno, dt)).merged().each()]
+            vr = metal_region(layout, cell, (gno, dt))
+            self.nodes += [(vname, p) for p in (vr - device if not device.is_empty() else vr).merged().each()]
         self.cell_size = max(1, round(2.0 / layout.dbu))  # 2 um buckets for the bbox index
         self.grid = {}
         for i, (name, p) in enumerate(self.nodes):
@@ -953,7 +972,8 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
     for island in islands:
         for region in island.values():
             target_shapes += region
-    obstacles_by_layer = {lname: (region & work_area) - target_shapes
+    keepout = device_keepout(layout, cell)
+    obstacles_by_layer = {lname: ((region + keepout) & work_area) - target_shapes
                            for lname, region in all_by_layer.items()}
     obstacles_by_layer.update(via_obstacles(layout, cell, vias, work_area))
 
@@ -1267,7 +1287,8 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
         for island in islands:
             for region in island.values():
                 target_shapes += region
-    obstacles_by_layer = {lname: (region & work_area) - target_shapes
+    keepout = device_keepout(layout, cell)
+    obstacles_by_layer = {lname: ((region + keepout) & work_area) - target_shapes
                            for lname, region in all_by_layer.items()}
     obstacles_by_layer.update(via_obstacles(layout, cell, vias, work_area))
 
