@@ -28,7 +28,8 @@
 # labels land on more than one connected piece is listed as broken with its
 # fragment count -- what Route Net / Route All Nets would join.
 #
-# "Rip up routed wires" removes only shapes Route Net / Route All Nets
+# "Delete routing" (button, or right-click on the selected nets, which also
+# offers "Route") removes only shapes Route Net / Route All Nets
 # painted for that net (they carry its name as GDS property
 # ka.ROUTE_NET_PROP): device pins, hand-drawn metal and power-grid straps
 # are never touched. It is one Edit > Undo step, like routing itself.
@@ -36,7 +37,7 @@
 import importlib, os, shutil, sys
 import pya
 from pya import (Qt, QWidget, QDockWidget, QVBoxLayout, QHBoxLayout, QLabel,
-                 QListWidget, QPushButton, QAbstractItemView)
+                 QListWidget, QPushButton, QAbstractItemView, QMenu)
 
 TITLE = "Nets"
 MAX_MARKERS = 4000   # merged polygons per highlight; a view with more stalls
@@ -68,14 +69,17 @@ def _find_bindir(router_bin):
     return None
 
 
-bindir = _find_bindir(_find_router())
+ROUTER_BIN = _find_router()
+bindir = _find_bindir(ROUTER_BIN)
 if bindir and bindir not in sys.path:
     sys.path.append(bindir)
 try:
     import klayout_autocomplete as ka
     importlib.reload(ka)   # see hanan_complete_net.lym: one interpreter per KLayout session
+    import klayout_net_actions as na
+    importlib.reload(na)
 except ImportError:
-    ka = None
+    ka = na = None
 
 LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
     "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
@@ -103,11 +107,14 @@ class NetPanel(QWidget):
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.itemSelectionChanged(lambda: self.highlight())
         self.list.itemDoubleClicked(lambda item: self.zoom())
+        # Right-click on the selected nets: Route / Delete routing
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested(lambda pos: self.context_menu(pos))
         lay.addWidget(self.list)
 
         row = QHBoxLayout()
         for text, fn in (("Refresh", self.refresh), ("Zoom to", self.zoom),
-                         ("Rip up routed wires", self.rip_up)):
+                         ("Delete routing", self.rip_up)):
             b = QPushButton(text)
             b.clicked(lambda checked=False, fn=fn: fn())
             row.addWidget(b)
@@ -181,26 +188,21 @@ class NetPanel(QWidget):
         if cv is not None and not box.empty():
             self.view().zoom_box(box.to_dtype(cv.layout().dbu).enlarged(1.0, 1.0))
 
+    def context_menu(self, pos):
+        if not self.selected():
+            return
+        menu = QMenu(self.list)
+        route = menu.addAction("Route")
+        route.triggered(lambda checked=False: self.route())
+        delete = menu.addAction("Delete routing")
+        delete.triggered(lambda checked=False: self.rip_up())
+        menu.exec_(self.list.mapToGlobal(pos))
+
+    def route(self):
+        na.gui_run("route", self.selected(), ROUTER_BIN, LAYERS_JSON)
+
     def rip_up(self):
-        cv = self.cellview()
-        nets = self.selected()
-        if cv is None or not nets:
-            return
-        if not pya.Application.instance().is_editable():
-            pya.MessageBox.warning(TITLE, "The layout is open in viewer (read-only) mode; "
-                                   "switch to editor mode first.", pya.MessageBox.Ok)
-            return
-        view = self.view()
-        view.transaction("rip up " + ", ".join(nets))
-        try:
-            removed = sum(ka.rip_up_net(cv.layout(), cv.cell, n) for n in nets)
-        finally:
-            view.commit()
-        self.refresh()
-        pya.MainWindow.instance().message(
-            f"Ripped up {removed} routed shape(s) of {', '.join(nets)}"
-            + ("" if removed else " -- none found: only wires painted by Route Net / "
-               "Route All Nets (after this feature landed) carry a net tag"), 8000)
+        na.gui_run("delete", self.selected(), ROUTER_BIN, LAYERS_JSON)
 
 
 def _on_view_changed():
