@@ -22,9 +22,15 @@
 # tag names its net; otherwise the net label its connected metal reaches).
 # Select shapes first, then right-click anywhere in the view.
 #
-# Runs at KLayout startup (autorun) and only adds the two items; it never
-# opens a dialog then. The logic is bin/klayout_net_actions.py, re-imported
-# on every click so edits to it take effect without restarting KLayout.
+# KLayout 0.30 has no context menu on the layout canvas (its abstract menu
+# has one for the layer, cell, library and bookmark panels only), so a
+# plugin watches the view's mouse clicks: a right-click while shapes are
+# selected pops the two items up at the cursor. Without a selection the
+# click is passed on to KLayout untouched.
+#
+# Runs at KLayout startup (autorun) and never opens a dialog then. The logic
+# is bin/klayout_net_actions.py, re-imported on every click so edits to it
+# take effect without restarting KLayout.
 
 import importlib, os, shutil, sys
 import pya
@@ -78,22 +84,45 @@ def _run(action):
     na.gui_run(action, nets, router_bin, LAYERS_JSON)
 
 
+def _popup():
+    menu = pya.QMenu(pya.Application.instance().main_window())
+    for _name, title, action in ITEMS:
+        a = menu.addAction(title)
+        a.triggered(lambda checked=False, action=action: _run(action))
+    menu.exec_(pya.QCursor.pos)
+
+
+class _NetMenu(pya.Plugin):
+    def __init__(self, view):
+        super().__init__()
+        self.view = view
+
+    def mouse_click_event(self, p, buttons, prio):
+        # 0.30.9 delivers a canvas click to this (never active) plugin with
+        # prio False only -- measured -- so either pass is accepted
+        if (buttons & pya.ButtonState.RightButton) and self.view.has_object_selection():
+            _popup()
+            return True
+        return False
+
+
+class _NetMenuFactory(pya.PluginFactory):
+    def __init__(self):
+        super().__init__()
+        self.has_tool_entry = False      # no toolbar mode: it only listens
+        self.register(-1000, "arjita_net_menu", "Net right-click menu")
+
+    def create_plugin(self, manager, root, view):
+        return _NetMenu(view)
+
+
 def _install():
     app = pya.Application.instance()
-    mw = app.main_window()
-    if mw is None:                      # batch mode (klayout -b / -z): no menus
+    if app.main_window() is None:       # batch mode (klayout -b / -z)
         return
-    menu = mw.menu()
-    app._arjita_ctx_actions = []
-    for name, title, action in ITEMS:
-        path = "@lay_context_menu." + name
-        if menu.is_valid(path):
-            menu.delete_item(path)
-        a = pya.Action()
-        a.title = title
-        a.on_triggered(lambda action=action: _run(action))
-        menu.insert_item("@lay_context_menu.end", name, a)
-        app._arjita_ctx_actions.append(a)   # a dropped Action disappears from the menu
+    app._arjita_ctx_run = _run           # what the menu calls; the GUI check calls it too
+    if getattr(app, "_arjita_net_menu_factory", None) is None:
+        app._arjita_net_menu_factory = _NetMenuFactory()   # held: a dropped factory unregisters
 
 
 _install()

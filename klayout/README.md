@@ -1,6 +1,6 @@
 # KLayout integration
 
-Two Python macros that route from inside the KLayout GUI with `hanan_router`:
+Python macros that route from inside the KLayout GUI with `hanan_router`:
 
 - `pymacros/hanan_complete_net.lym` -- **Complete Net** (Ctrl+Shift+M): select a
   shape on a broken net and route that net. Optionally follows a corridor drawn
@@ -8,9 +8,21 @@ Two Python macros that route from inside the KLayout GUI with `hanan_router`:
   (pull toward the drawn line).
 - `pymacros/hanan_complete_all_nets.lym` -- **Route All Nets**: every broken net
   in the open hierarchy, each picking the nearest drawn corridor, if any.
+- `pymacros/hanan_net_panel.lym` -- **Nets Panel** (Ctrl+Shift+N): every
+  labelled net, broken ones first. Right-click on the selected nets: **Route**
+  or **Delete routing** (the router-made wires only).
+- `pymacros/hanan_net_context_menu.lym` -- runs at startup. Select shapes on
+  the nets (a pin, a label, a routed segment), then right-click in the layout:
+  **Route Selected Nets** or **Delete Routing of Selected Nets**. A routed
+  segment names its net by its tag, so it works even when cut off from every
+  label. KLayout 0.30 has no right-click menu on the layout itself, so a
+  plugin pops this one up; without a selection a right-click is left to
+  KLayout.
 
-Both are thin: the logic is `bin/klayout_autocomplete.py` in this repo, which
-is also what `test/test_klayout_gui_complete.py` tests headlessly.
+All are thin: the logic is `bin/klayout_autocomplete.py` and
+`bin/klayout_net_actions.py` in this repo, which
+`test/test_klayout_gui_complete.py` and `test/test_klayout_net_actions.py`
+test headlessly.
 
 ## Install
 
@@ -19,6 +31,11 @@ is also what `test/test_klayout_gui_complete.py` tests headlessly.
 
 Then restart KLayout (or Macros > Macro Development > reload). The macros appear
 under the **Sky130** menu; open the layout in editor mode (`klayout -e`).
+
+`test/gui/check_net_context_menu.sh` checks the right-click entries in a real
+KLayout on a private display (Xvnc, python-xlib, ImageMagick `import`): a real
+right-click opens the menu, its Route item routes the net, and the canvas and
+Nets panel actions route and delete as expected.
 
 ## Locating the router
 

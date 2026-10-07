@@ -6,3 +6,4 @@ bin/*.o
 docs/**
 coverage/**
 pgo-profile/
+test/gui/out/
