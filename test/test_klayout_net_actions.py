@@ -170,3 +170,64 @@ class Route(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFindings(unittest.TestCase):
+    """The final review's findings: a pick resolves on its own layer from its
+    own polygon, a right-click only opens the menu over the selection, routing
+    leaves no debug corridor, and a failing action is reported."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.gds, self.lj = build(self.tmp.name)
+        self.ly, self.top = load(self.gds)
+        self.m1, self.m2 = self.ly.layer(68, 20), self.ly.layer(69, 20)
+
+    def test_pin_under_a_crossing_wire_resolves_to_its_own_net(self):
+        # another net's M2 wire runs over N1's right pad (no via): selecting the
+        # M1 pad must still name N1, not the net on the metal above it
+        self.top.shapes(self.m2).insert(db.Box(24000, 200, 30000, 800))
+        self.top.shapes(self.ly.layer(69, 5)).insert(db.Text("N3", 29000, 500))
+        pad = shape_at(self.top, self.m1, db.Box(25000, 0, 26000, 1000))
+        self.assertEqual(na.nets_of_selection(self.ly, self.top, self.lj, [(pad, db.ICplxTrans())]), (["N1"], 0))
+
+    def test_shape_whose_bbox_centre_is_off_the_shape_resolves(self):
+        # an L whose bbox centre (2000, 2000) is empty space
+        l_shape = self.top.shapes(self.m1).insert(db.Polygon([
+            db.Point(0, 20000), db.Point(4000, 20000), db.Point(4000, 20300),
+            db.Point(300, 20300), db.Point(300, 24000), db.Point(0, 24000)]).moved(0, -20000 + 30000))
+        self.top.shapes(self.ly.layer(68, 5)).insert(db.Text("NL", 3800, 30150))
+        self.assertEqual(na.nets_of_selection(self.ly, self.top, self.lj, [(l_shape, db.ICplxTrans())]),
+                         (["NL"], 0))
+
+    def test_label_text_pick_names_its_net(self):
+        text = next(s for s in self.top.shapes(self.ly.layer(68, 5)).each() if s.text_string == "N2")
+        self.assertEqual(na.nets_of_selection(self.ly, self.top, self.lj, [(text, db.ICplxTrans())]), (["N2"], 0))
+
+    def test_click_opens_the_menu_only_over_the_selection(self):
+        pad = shape_at(self.top, self.m1, db.Box(25000, 0, 26000, 1000))
+        picks = [(pad, db.ICplxTrans())]
+        self.assertTrue(na.click_on_selection(picks, 25500, 500, tol=50))
+        self.assertTrue(na.click_on_selection(picks, 26030, 500, tol=50))      # within tolerance
+        self.assertFalse(na.click_on_selection(picks, 40000, 40000, tol=50))   # elsewhere: KLayout recentres
+        self.assertFalse(na.click_on_selection([], 25500, 500, tol=50))
+
+    @unittest.skipUnless(os.access(ROUTER, os.X_OK), "hanan_router not built")
+    def test_route_leaves_no_debug_corridor(self):
+        na.route_nets(self.ly, self.top, self.lj, ["N1"], ROUTER)
+        self.assertEqual(self.top.shapes(self.ly.layer(999, 0)).size(), 0)
+
+    def test_a_failing_action_is_reported_not_raised(self):
+        def boom(*a, **k):
+            raise RuntimeError("router output unreadable")
+        orig = ka.complete_nets_on_layout
+        ka.complete_nets_on_layout = boom
+        self.addCleanup(setattr, ka, "complete_nets_on_layout", orig)
+        result, text, ok = na.run_action(self.ly, self.top, "route", ["N1"], ROUTER, self.lj)
+        self.assertIsNone(result)
+        self.assertFalse(ok)
+        self.assertIn("router output unreadable", text)
+        result, text, ok = na.run_action(self.ly, self.top, "delete", ["N1"], ROUTER, self.lj)
+        self.assertEqual(result, {"N1": 1})
+        self.assertTrue(ok)

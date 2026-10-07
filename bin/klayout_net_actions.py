@@ -10,6 +10,8 @@ label still resolves -- and otherwise by the net label its connected metal
 reaches."""
 import tempfile
 
+import klayout.db as db
+
 import klayout_autocomplete as ka
 
 _SHAPE_KINDS = ("is_box", "is_polygon", "is_path", "is_text")
@@ -26,9 +28,31 @@ def picks_from_view(view, cv_index):
     return picks
 
 
+def _layer_name(layout, layer_index, metals, vias):
+    """The metal or via a shape on `layer_index` belongs to: its draw layer
+    exactly, else any datatype (pin, label) of a metal's GDS layer; None for
+    anything else (poly, diffusion, markers)."""
+    info = layout.get_info(layer_index)
+    key = (info.layer, info.datatype)
+    for name, spec in metals.items():
+        if tuple(spec) == key:
+            return name
+    for vname, gno, dt, _a, _b in vias:
+        if (gno, dt) == key:
+            return vname
+    return next((name for name, spec in metals.items() if spec[0] == info.layer), None)
+
+
 def nets_of_selection(layout, cell, layers_json, picks):
-    """(sorted net names, number of picks that reach no net)."""
+    """(sorted net names, number of picks that reach no net -- or more than one).
+
+    A pick's route tag names its net. Otherwise the pick is resolved on its
+    OWN layer from its own polygon: a pin with another net's wire crossing it
+    on the metal above still names its own net, and an L-shaped pin or a ring
+    (whose bounding-box centre is off the shape) still resolves. A label
+    text names the net it spells."""
     metals, labels, vias, _draw, _widths = ka.load_layers(layers_json)
+    cond = by_root = None
     names, unresolved = set(), 0
     for shape, trans in picks:
         if not any(getattr(shape, kind)() for kind in _SHAPE_KINDS):
@@ -37,13 +61,31 @@ def nets_of_selection(layout, cell, layers_json, picks):
         if tag is not None:
             names.add(str(tag))
             continue
-        c = (trans * shape.bbox()).center()
-        net = ka.net_name_for_point(layout, cell, metals, labels, vias, c.x, c.y)
-        if net is None:
-            unresolved += 1
+        if cond is None:                  # one connectivity index for the whole selection
+            cond = ka.conductor_index(layout, cell, metals, vias)
+            by_root = cond.labelled(layout, cell, labels)
+        if shape.is_text():
+            if shape.text_string in by_root.values():
+                names.add(shape.text_string)
+                continue
+            region = db.Region((trans * shape.bbox()).enlarged(ka.EPS))
         else:
-            names.add(net)
+            region = db.Region(shape.polygon.transformed(trans))
+        layer = _layer_name(layout, shape.layer, metals, vias)
+        found = {by_root[r] for r in cond.touching(layer, region) if r in by_root} if layer else set()
+        if len(found) == 1:
+            names |= found
+        else:
+            unresolved += 1
     return sorted(names), unresolved
+
+
+def click_on_selection(picks, x, y, tol):
+    """Whether (x, y) -- top-cell database units -- is on (within `tol` of) a
+    selected shape. The canvas menu opens only then: a right-click elsewhere
+    is KLayout's own (it recentres the view)."""
+    pt = db.Point(int(round(x)), int(round(y)))
+    return any((trans * shape.bbox()).enlarged(int(tol)).contains(pt) for shape, trans in picks)
 
 
 def delete_routing(layout, cell, nets):
@@ -70,6 +112,9 @@ def route_nets(layout, cell, layers_json, nets, router_bin, placement_json=None)
         with tempfile.TemporaryDirectory() as work_dir:
             routed = ka.complete_nets_on_layout(
                 layout, cell, layers_json, broken, router_bin, work_dir,
+                # no debug corridor (layer 999/0): it carries no net tag, so
+                # Delete routing could never take it out again
+                show_corridor=False,
                 symmetric_nets=ka.symmetric_nets_from_placement(placement_json),
                 self_symmetric_nets=ka.self_symmetric_nets_from_placement(placement_json))
         for net in broken:
@@ -99,12 +144,29 @@ def route_summary(results):
     return "; ".join(parts), not bad
 
 
+def run_action(layout, cell, action, nets, router_bin, layers_json, placement_json=None):
+    """(per-net result or None, status text, ok) of `action` ("route" or
+    "delete") on `nets`. An exception (a router output that can't be read,
+    ...) is reported in the text, not raised: the macros call this from a
+    menu, where a raised error reaches nobody."""
+    try:
+        if action == "delete":
+            result = delete_routing(layout, cell, nets)
+            return result, delete_summary(result), True
+        result = route_nets(layout, cell, layers_json, nets, router_bin, placement_json)
+        text, ok = route_summary(result)
+        return result, text, ok
+    except Exception as exc:                      # noqa: BLE001 -- shown to the user
+        verb = "Route" if action == "route" else "Delete routing"
+        return None, f"{verb} of {', '.join(nets)} failed: {type(exc).__name__}: {exc}", False
+
+
 def gui_run(action, nets, router_bin, layers_json, title="Nets"):
     """Run `action` ("route" or "delete") on `nets` in KLayout's current view:
     checks first (an open layout, a selection, editor mode, the router), then
-    one undo step, a status message (a dialog when routing left something
-    undone), and the Nets panel refreshed. Returns the per-net result, or
-    None when nothing ran."""
+    one undo step, a status message (a dialog when something failed), and the
+    Nets panel refreshed. Returns the per-net result, or None when nothing ran
+    or it failed."""
     import pya  # only inside KLayout; the rest of the module is headless
     app = pya.Application.instance()
     view = pya.LayoutView.current()
@@ -122,16 +184,10 @@ def gui_run(action, nets, router_bin, layers_json, title="Nets"):
     if problem:
         pya.MessageBox.warning(title, problem, pya.MessageBox.Ok)
         return None
-    layout, cell = cv.layout(), cv.cell
     view.transaction(("route " if action == "route" else "delete routing of ") + ", ".join(nets))
     try:
-        if action == "delete":
-            result = delete_routing(layout, cell, nets)
-            text, ok = delete_summary(result), True
-        else:
-            result = route_nets(layout, cell, layers_json, nets, router_bin,
-                                getattr(app, "_sfp_placement_json", None))
-            text, ok = route_summary(result)
+        result, text, ok = run_action(cv.layout(), cv.cell, action, nets, router_bin, layers_json,
+                                      getattr(app, "_sfp_placement_json", None))
     finally:
         view.commit()
     if ok:

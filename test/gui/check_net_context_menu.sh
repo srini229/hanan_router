@@ -6,9 +6,21 @@
 # Usage: test/gui/check_net_context_menu.sh [display number, default 61]
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-D=":${1:-61}"
+N="${1:-61}"
+D=":$N"
+if [ -e "/tmp/.X11-unix/X$N" ]; then
+    echo "display $D is in use; pass a free display number" >&2
+    exit 2
+fi
 OUT="$REPO/test/gui/out"
 KH="$(mktemp -d)"
+XP=""; KP=""
+cleanup() {
+    [ -n "$KP" ] && kill "$KP" 2>/dev/null
+    [ -n "$XP" ] && kill "$XP" 2>/dev/null
+    rm -rf "${KH:?}"
+}
+trap cleanup EXIT
 rm -rf "${OUT:?}"; mkdir -p "$OUT" "$KH/pymacros"
 ln -s "$REPO/klayout/pymacros/hanan_net_context_menu.lym" "$KH/pymacros/"
 # the user's settings hide the first-run tips dialog that would block startup
@@ -18,9 +30,11 @@ import sys, test_klayout_net_actions as t
 print(*t.build('$OUT'))" ) > "$OUT/fixture.txt"
 GDS="$OUT/fx.gds"; LJ="$OUT/layers.json"
 
-Xvnc "$D" -geometry 1280x900 -depth 24 -SecurityTypes None >/dev/null 2>&1 &
+# -localhost: the unauthenticated VNC port is not reachable from other machines
+Xvnc "$D" -localhost -geometry 1280x900 -depth 24 -SecurityTypes None >/dev/null 2>&1 &
 XP=$!
-until DISPLAY="$D" xwininfo -root >/dev/null 2>&1; do sleep 0.2; done
+for i in $(seq 1 100); do DISPLAY="$D" xwininfo -root >/dev/null 2>&1 && break; sleep 0.2; done
+kill -0 "$XP" 2>/dev/null || { echo "Xvnc did not start on $D" >&2; exit 2; }
 DISPLAY="$D" KLAYOUT_HOME="$KH" HANAN_ROUTER_DIR="$REPO" HANAN_LAYERS_JSON="$LJ" \
   CHECK_OUT="$OUT" CHECK_GDS="$GDS" \
   klayout -e -rr "$REPO/test/gui/net_context_menu_check.py" > "$OUT/klayout.log" 2>&1 &
@@ -34,7 +48,7 @@ from Xlib import X, display
 from Xlib.ext import xtest
 d = display.Display()
 root = d.screen().root
-root.warp_pointer(495, 450)   # inside the layout view; N1's pad is selected
+root.warp_pointer(495, 450)   # inside the layout view, zoomed into N1's selected pad
 d.sync()
 xtest.fake_input(d, X.ButtonPress, 3); d.sync()
 xtest.fake_input(d, X.ButtonRelease, 3); d.sync()
@@ -58,8 +72,6 @@ EOF
 touch "$OUT/go"
 for i in $(seq 1 600); do [ -f "$OUT/results.json" ] && break; sleep 0.2; done
 sleep 1
-kill "$KP" 2>/dev/null; kill "$XP" 2>/dev/null
-rm -rf "${KH:?}"
 python3 - "$OUT/results.json" <<'EOF'
 import json, sys
 r = json.load(open(sys.argv[1]))

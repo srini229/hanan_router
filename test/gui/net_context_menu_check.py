@@ -82,6 +82,9 @@ def poll():
 
 BEFORE = {"pieces": pieces("N1"), "tagged": tagged("N1")}
 select_n1_pad()
+# the menu opens only on a selected shape: zoom into N1's right pad so the
+# runner's right-click anywhere in the view lands on it
+view.zoom_box(pya.DBox(25.3, 0.3, 25.7, 0.7))
 open(os.path.join(OUT, "ready"), "w").close()
 timer = pya.QTimer(mw)
 timer.interval = 200

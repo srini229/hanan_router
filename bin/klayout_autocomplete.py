@@ -183,6 +183,14 @@ class _Conductors:
                     out.append(self.root_of[j])
         return out
 
+    def touching(self, layer, region):
+        """Roots of the conductors on `layer` (a metal or via name) that `region` overlaps."""
+        out = set()
+        for j in self.near(layer, region.bbox()):
+            if not (region & db.Region(self.nodes[j][1])).is_empty():
+                out.add(self.root_of[j])
+        return out
+
     def island(self, root):
         """{metal layer: Region} of one conductor."""
         per_layer = {}
@@ -210,6 +218,12 @@ def net_islands(layout, cell, metals, labels, vias, net_name):
     cond = _Conductors(layout, cell, metals, vias)
     roots = sorted(cond.labelled(layout, cell, labels, net_name))
     return [cond.island(r) for r in roots], cond.all_by_layer
+
+
+def conductor_index(layout, cell, metals, vias):
+    """The connectivity index the net lookups use, built once for many queries
+    (net_name_for_point builds a fresh one per call)."""
+    return _Conductors(layout, cell, metals, vias)
 
 
 def net_name_for_point(layout, cell, metals, labels, vias, x, y):
