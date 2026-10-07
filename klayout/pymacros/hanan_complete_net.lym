@@ -87,8 +87,10 @@ try:
     # editing klayout_autocomplete.py always takes effect on the next click,
     # with no KLayout restart required.
     importlib.reload(ka)
+    import klayout_net_actions as na
+    importlib.reload(na)
 except ImportError:
-    ka = None
+    ka = na = None
 
 LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
     "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
@@ -220,50 +222,24 @@ if not os.path.isfile(LAYERS_JSON):
         pya.MessageBox.Ok)
     sys.exit(0)
 
-# Turn the current selection into one world-space point per shape -- the
-# same (obj.trans() * shape.bbox()) pattern quick_via.py already uses in
-# this environment for exactly this purpose (see ~/.klayout/python/cells/
-# quick_via.py, read before writing this).
-points = []
-for obj in view.each_object_selected():
-    if obj.is_cell_inst() or obj.cv_index != cv.index():
-        continue
-    shape = obj.shape
-    if not (shape.is_box() or shape.is_polygon() or shape.is_path() or shape.is_text()):
-        continue
-    bbox = obj.trans() * shape.bbox()
-    c = bbox.center()
-    points.append((c.x, c.y))
-
-# No shapes picked on the canvas: fall back to the net selected in the docked
-# Nets panel (hanan_net_panel.lym), if it is open. Canvas shapes win when both
-# are present -- they are the more deliberate, local choice.
+# The nets behind the canvas selection (a shape's route tag first, else the
+# label its metal reaches -- bin/klayout_net_actions.py). With no shapes
+# picked, fall back to the nets selected in the docked Nets panel. Canvas
+# shapes win when both are present -- the more deliberate, local choice.
 app = pya.Application.instance()
-panel_nets = []
+picks = na.picks_from_view(view, cv.index())
+names, unresolved = na.nets_of_selection(layout, cell, LAYERS_JSON, picks)
+names = set(names)
 _dock = getattr(app, "_arjita_net_dock", None)
-if not points and _dock is not None and _dock.isVisible():
-    panel_nets = app._arjita_net_panel.selected()
+if not picks and _dock is not None and _dock.isVisible():
+    names = set(app._arjita_net_panel.selected())
 
-if not points and not panel_nets:
+if not picks and not names:
     pya.MessageBox.warning("Complete Net",
         "Select one or more shapes on the broken net, or a net in the Nets "
         "panel (Sky130 > Nets Panel), then run this again.",
         pya.MessageBox.Ok)
     sys.exit(0)
-
-# Resolve the net (and its fragment count) from the selection *before*
-# routing, the same way complete_net_from_points does internally, so the
-# corridor-option dialog below can show something informed -- which net,
-# how many fragments, whether the drawn corridor will actually apply --
-# instead of asking blind.
-metals, labels, vias, _draw, _widths = ka.load_layers(LAYERS_JSON)
-names, unresolved = set(panel_nets), 0
-for (x, y) in points:
-    n = ka.net_name_for_point(layout, cell, metals, labels, vias, x, y)
-    if n is None:
-        unresolved += 1
-    else:
-        names.add(n)
 if not names:
     pya.MessageBox.warning("Complete Net",
         "None of the selected shapes reach a net-name label anywhere in "
@@ -271,6 +247,7 @@ if not names:
         "labelled fragment of the net.",
         pya.MessageBox.Ok)
     sys.exit(0)
+metals, labels, vias, _draw, _widths = ka.load_layers(LAYERS_JSON)
 if len(names) > 1:
     # Several nets (selected in the Nets panel, or canvas shapes spanning
     # nets): route them together in one router pass, like Route All Nets but

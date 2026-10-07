@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<klayout-macro>
+ <description>Net context menu (Route / Delete routing)</description>
+ <version/>
+ <category>pymacros</category>
+ <prolog/>
+ <epilog/>
+ <doc/>
+ <autorun>true</autorun>
+ <autorun-early>false</autorun-early>
+ <shortcut/>
+ <show-in-menu>false</show-in-menu>
+ <group-name/>
+ <menu-path/>
+ <interpreter>python</interpreter>
+ <dsl-interpreter-name/>
+ <text><![CDATA[
+
+# Right-click on the layout: "Route Selected Nets" and "Delete Routing of
+# Selected Nets" act on the nets behind the selected shapes (a shape's route
+# tag names its net; otherwise the net label its connected metal reaches).
+# Select shapes first, then right-click anywhere in the view.
+#
+# Runs at KLayout startup (autorun) and only adds the two items; it never
+# opens a dialog then. The logic is bin/klayout_net_actions.py, re-imported
+# on every click so edits to it take effect without restarting KLayout.
+
+import importlib, os, shutil, sys
+import pya
+
+ITEMS = (("arjita_route_nets", "Route Selected Nets", "route"),
+         ("arjita_delete_routing", "Delete Routing of Selected Nets", "delete"))
+LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
+    "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
+
+
+def _router():
+    exe = shutil.which("hanan_router")
+    if exe:
+        return os.path.realpath(exe)
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    cand = os.path.join(d, "hanan_router") if d else None
+    return cand if cand and os.access(cand, os.X_OK) else None
+
+
+def _bindir(router_bin):
+    cands = []
+    d = os.environ.get("HANAN_ROUTER_DIR")
+    if d:
+        cands += [os.path.join(d, "bin"), d]
+    if router_bin:
+        rd = os.path.dirname(router_bin)
+        cands += [os.path.join(rd, "bin"), rd]
+    return next((c for c in cands if os.path.isfile(os.path.join(c, "klayout_net_actions.py"))), None)
+
+
+def _run(action):
+    router_bin = _router()
+    bindir = _bindir(router_bin)
+    if bindir and bindir not in sys.path:
+        sys.path.append(bindir)
+    try:
+        import klayout_autocomplete as ka
+        importlib.reload(ka)
+        import klayout_net_actions as na
+        importlib.reload(na)
+    except ImportError:
+        pya.MessageBox.warning("Nets", "klayout_net_actions.py not found: set $HANAN_ROUTER_DIR "
+                               "to the hanan_router checkout.", pya.MessageBox.Ok)
+        return
+    view = pya.LayoutView.current()
+    cv = view.active_cellview() if view is not None else None
+    nets = []
+    if cv is not None and cv.is_valid():
+        nets, _unresolved = na.nets_of_selection(cv.layout(), cv.cell, LAYERS_JSON,
+                                                 na.picks_from_view(view, cv.index()))
+    na.gui_run(action, nets, router_bin, LAYERS_JSON)
+
+
+def _install():
+    app = pya.Application.instance()
+    mw = app.main_window()
+    if mw is None:                      # batch mode (klayout -b / -z): no menus
+        return
+    menu = mw.menu()
+    app._arjita_ctx_actions = []
+    for name, title, action in ITEMS:
+        path = "@lay_context_menu." + name
+        if menu.is_valid(path):
+            menu.delete_item(path)
+        a = pya.Action()
+        a.title = title
+        a.on_triggered(lambda action=action: _run(action))
+        menu.insert_item("@lay_context_menu.end", name, a)
+        app._arjita_ctx_actions.append(a)   # a dropped Action disappears from the menu
+
+
+_install()
+]]></text>
+</klayout-macro>
