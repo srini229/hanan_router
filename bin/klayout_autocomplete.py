@@ -790,6 +790,9 @@ def fill_small_holes(layout, cell, per_layer, draw_by_name, all_by_layer, uu=100
 # device pins, power-grid straps, or another net's wires -- even when a
 # short has merged two nets' metal into one connected island.
 ROUTE_NET_PROP = 101
+# Where a tagged shape came from: "hand" (tag_hand_wiring) or "pwr_grid"
+# (the Generate Power Grid macro). Router-painted shapes carry no origin.
+PROP_ORIGIN = 102
 
 
 MFG_GRID_UM = 0.005   # sky130 manufacturing grid (x.1b OFFGRID in sky130B_mr.drc)
@@ -898,6 +901,49 @@ def rip_up_net(layout, cell, net_name):
             cell.shapes(li).erase(s)
         removed += len(doomed)
     return removed
+
+
+def tag_hand_wiring(layout, cell, layers_json):
+    """Tag the untagged metal/via draw shapes of `cell` (top cell only) with
+    the one net their conductor reaches: property 101 = net, 102 = "hand".
+
+    Resolved like nets_of_selection: on the shape's own layer, from its own
+    polygon, through one conductor index. Returns {"tagged": n, "shorts":
+    [(layer, bbox_dbu, [nets])] (reaching 2+ nets: left untagged), "floating":
+    n (reaching none: left alone)}."""
+    metals, labels, vias, draw_by_name, _w = load_layers(layers_json)
+    by_key = {spec: name for name, spec in draw_by_name.items()}
+    cond = conductor_index(layout, cell, metals, vias)
+    # labelled() keeps one text per root, which would hide a short that merged
+    # two nets into one island: collect every text's roots separately.
+    texts = {t for _l, lspec in _label_specs(labels) for (t, _x, _y) in all_label_hits(layout, cell, lspec)}
+    nets_of_root = {}
+    for t in texts:
+        for r in cond.labelled(layout, cell, labels, t):
+            nets_of_root.setdefault(r, set()).add(t)
+    out = {"tagged": 0, "shorts": [], "floating": 0}
+    for li in layout.layer_indexes():
+        info = layout.get_info(li)
+        lname = by_key.get((info.layer, info.datatype))
+        if lname is None:
+            continue
+        todo = []
+        for s in cell.shapes(li).each():
+            if s.property(ROUTE_NET_PROP) is not None or not (s.is_box() or s.is_polygon() or s.is_path()):
+                continue
+            nets = sorted(set().union(*(nets_of_root.get(r, ())
+                                        for r in cond.touching(lname, db.Region(s.polygon)))))
+            if len(nets) == 1:
+                todo.append((s, nets[0]))
+            elif nets:
+                out["shorts"].append((lname, s.bbox(), nets))
+            else:
+                out["floating"] += 1
+        for s, net in todo:
+            s.set_property(ROUTE_NET_PROP, net)
+            s.set_property(PROP_ORIGIN, "hand")
+        out["tagged"] += len(todo)
+    return out
 
 
 def net_debug_obstacles(lef_path):

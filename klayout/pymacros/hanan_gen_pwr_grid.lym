@@ -345,8 +345,13 @@ try:
     for net in nets:
         added_per_net[net] = len(pins[net]) + len(cuts.get(net, []))
         for lname, r in pins[net] + cuts.get(net, []):
-            cell.shapes(layout.layer(*gds_layer_of[lname])).insert(
+            # Net + origin tags: rip-up and the router's hand-wiring audit
+            # treat the grid as that net's own wiring (101 = ROUTE_NET_PROP,
+            # 102 = PROP_ORIGIN in bin/klayout_autocomplete.py).
+            shp = cell.shapes(layout.layer(*gds_layer_of[lname])).insert(
                 pya.Box(r[0], r[1], r[2], r[3]))
+            shp.set_property(101, net)
+            shp.set_property(102, "pwr_grid")
         # One net-name label per strap, on that strap's OWN layer's label
         # datatype. A label on any other layer is attached by hanan_router to
         # whatever metal of that layer sits under it -- the first version
