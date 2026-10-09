@@ -173,7 +173,7 @@ PortPairs Net::reorderPorts() const
 PortPairs Net::clockRouteOrder() const
 {
   PortPairs porder;
-  COUT << "clock net : " << _name << " with driver : " << _driver << '\n';
+  COUT_AT(LogLevel::NET) << "clock net : " << _name << " with driver : " << _driver << '\n';
   const Pin* driver {nullptr};
   for (auto& p : _pins) {
     if (p->name() == _driver) {
@@ -422,13 +422,13 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     return;
   }
   if (_exclude) {
-    COUT << "excluding net : " << _name << " from routing\n";
+    COUT_AT(LogLevel::NET) << "excluding net : " << _name << " from routing\n";
     return;
   }
-  COUT << "net : " << _name << " num pins : " << _pins.size() << '\n';
+  COUT_AT(LogLevel::NET) << "net : " << _name << " num pins : " << _pins.size() << '\n';
   bool corridorGuided = false;
   if (_pins.size() > 1) {
-    COUT << "routing net : " << _name << ' ' << halfpm() << '\n';
+    COUT_AT(LogLevel::NET) << "routing net : " << _name << ' ' << halfpm() << '\n';
     /*for (int i : {0, 1}) {
       for (auto& l : (i ? l1 : l2)) {
         for (auto& o : l.second) {
@@ -468,7 +468,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         for (const auto& r : edges) {
           for (int z = router.minLayer(); z <= router.maxLayer(); ++z) ko[z].push_back(r);
         }
-        COUT << "RSMT corridor for net " << _name << " (" << pitchMul << " pitch margin) : "
+        COUT_AT(LogLevel::NET) << "RSMT corridor for net " << _name << " (" << pitchMul << " pitch margin) : "
              << corridor.size() << " band(s), " << nholes << " hole(s), boundary " << edges.size()
              << " wall(s) on layers " << router.minLayer() << ".." << router.maxLayer() << '\n';
       }
@@ -518,7 +518,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     // guide (per unit length). Symmetry's guide, if any, takes precedence.
     if (_corridorGuideWeight > 0 && _corridorTopology.size() >= 2) {
       if (router.hasGuide()) {
-        COUT << "corridor guide for net " << _name << " skipped : a symmetry guide is already installed\n";
+        COUT_AT(LogLevel::NET) << "corridor guide for net " << _name << " skipped : a symmetry guide is already installed\n";
       } else {
         Geom::LayerRects g;
         for (size_t i = 0; i + 1 < _corridorTopology.size(); ++i) {
@@ -535,7 +535,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         }
         router.setGuide(g, _corridorGuideWeight * router.baseUnitCost(), std::max(pitch, 1));
         corridorGuided = true;
-        COUT << "corridor guide for net " << _name << " : weight " << _corridorGuideWeight
+        COUT_AT(LogLevel::NET) << "corridor guide for net " << _name << " : weight " << _corridorGuideWeight
              << " x " << router.baseUnitCost() << " per unit length per pitch (" << pitch
              << ") of deviation from the drawn line\n";
       }
@@ -553,15 +553,15 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         const double cref = router.unitC(lo);
         if (cref > 0) {
           capExtra.assign(nz, 0);
-          COUT << "CAPCOST net " << _name << " : weight " << capWeight() << " x " << m1rate << " per unit length x C_z/C_"
-               << lo << " :";
-          for (int z = lo; z < nz; ++z) {
-            capExtra[z] = capWeight() * m1rate * router.unitC(z) / cref;
-            COUT << ' ' << z << ':' << capExtra[z];
+          for (int z = lo; z < nz; ++z) capExtra[z] = capWeight() * m1rate * router.unitC(z) / cref;
+          if (verboseAt(LogLevel::NET)) {
+            COUT << "CAPCOST net " << _name << " : weight " << capWeight() << " x " << m1rate << " per unit length x C_z/C_"
+                 << lo << " :";
+            for (int z = lo; z < nz; ++z) COUT << ' ' << z << ':' << capExtra[z];
+            COUT << '\n';
           }
-          COUT << '\n';
         } else {
-          COUT << "CAPCOST net " << _name << " : layer " << lo << " has no UnitC; the capacitance term is off\n";
+          COUT_AT(LogLevel::NET) << "CAPCOST net " << _name << " : layer " << lo << " has no UnitC; the capacitance term is off\n";
         }
       }
       if (avoidWeight() > 0 && !aggressors().empty()) {
@@ -596,7 +596,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
               zoneSeedX.insert(r.xmin()); zoneSeedX.insert(r.xmax());
               zoneSeedY.insert(r.ymin()); zoneSeedY.insert(r.ymax());
             }
-        COUT << "COUPLING net " << _name << " : avoid " << names << " : " << nfull << " zone(s) at weight "
+        COUT_AT(LogLevel::NET) << "COUPLING net " << _name << " : avoid " << names << " : " << nfull << " zone(s) at weight "
              << zoneWeight << ", " << nhalf << " at half weight on adjacent layers, " << zoneSeedX.size() << " x "
              << zoneSeedY.size() << " grid line(s) added\n";
       }
@@ -644,7 +644,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         }
         preflayersrctgt &= preflayer;
         if (!_preflayers.empty()) {
-          COUT << "pref layer pin" << (preflayer ? "" : " not") << " found for " << (src ? port1->name() : port2->name()) << '\n';
+          COUT_AT(LogLevel::NET) << "pref layer pin" << (preflayer ? "" : " not") << " found for " << (src ? port1->name() : port2->name()) << '\n';
         }
         for (auto& l : (src ? p1 : p2)) {
           if (l.first > router.maxLayer() || l.first < router.minLayer()) {
@@ -703,7 +703,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         }
       }
       if (losbands) {
-        COUT << "line of sight bands added : " << losbands << " for " << router.name() << '\n';
+        COUT_AT(LogLevel::NET) << "line of sight bands added : " << losbands << " for " << router.name() << '\n';
       }
       if (_detour) router.allowDetour();
       router.addObstacles(l1, true);
@@ -753,13 +753,13 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         for (const int mul : RETRY_PITCH_MULS) {
           Geom::Rects widerBands;
           const Geom::LayerRects wider = trimWallToOwnMetal(buildKeepout(mul, &widerBands, nullptr));
-          COUT << "RSMT corridor blocked " << port1->name() << " -> " << port2->name()
+          COUT_AT(LogLevel::NET) << "RSMT corridor blocked " << port1->name() << " -> " << port2->name()
                << " ; retrying with a wider corridor (" << mul << " pitch margin)\n";
           sol = retryAttempt(wider, "margin" + std::to_string(mul), widerBands);
           if (router.lastSolutionFound()) { widened = true; break; }
         }
         if (!widened) {
-          COUT << "RSMT corridor still blocks " << port1->name() << " -> " << port2->name()
+          COUT_AT(LogLevel::NET) << "RSMT corridor still blocks " << port1->name() << " -> " << port2->name()
                << " at " << RETRY_PITCH_MULS[2] << " pitch margin; routing this pair unconstrained\n";
           sol = retryAttempt(Geom::LayerRects(), "unconstrained", Geom::Rects());
         }
@@ -847,7 +847,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
 void Net::writeLEF(const std::string& modname, const int uu, const Geom::Rect& bbox, const Geom::LayerRects* obs[]) const
 {
   auto name(("net_" + modname + "_" + _name + ".lef"));
-  COUT << "writing LEF file : " << name << "\n";
+  COUT_AT(LogLevel::NET) << "writing LEF file : " << name << "\n";
   std::ofstream ofs(name);
   if (ofs.is_open()) {
     ofs << "MACRO " << modname << "\n";

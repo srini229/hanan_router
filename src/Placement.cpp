@@ -165,7 +165,7 @@ int Module::mergeCoincidentNets()
     ++merges;
   }
   if (merges)
-    COUT << "merged " << merges << " coincident-pin net(s) in module " << _name << '\n';
+    COUT_AT(LogLevel::NET) << "merged " << merges << " coincident-pin net(s) in module " << _name << '\n';
   return merges;
 }
 
@@ -244,7 +244,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       }
     }
     if (dupobs)
-      COUT << "dropped " << dupobs << " obstacle(s) covered by a pin shape in module "
+      COUT_AT(LogLevel::NET) << "dropped " << dupobs << " obstacle(s) covered by a pin shape in module "
            << _name << '\n';
     updateNets();
     mergeCoincidentNets();   // warn + merge nets whose pins sit on the same point
@@ -260,7 +260,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
           for (auto& port : pin->ports()) {
             for (auto& l : port->shapes()) {
               for (auto& r : l.second) {
-                COUT << "protecting unconnected pin " << pin->name() << " : adding obstacle layer "
+                COUT_AT(LogLevel::NET) << "protecting unconnected pin " << pin->name() << " : adding obstacle layer "
                      << l.first << ' ' << r.str() << '\n';
                 _obstacles[l.first].push_back(r);
               }
@@ -291,10 +291,10 @@ void Module::route(Router::Router& router, const std::string& outdir)
     std::sort(nets.begin(), nets.end(), [](const Net* a, const Net* b) -> bool
         { return a->halfpm() < b->halfpm(); });
     nets.insert(nets.begin(), _routeorder.begin(), _routeorder.end());
-    COUT << " routing : " << _name << "; num nets : " << nets.size() << "; use pin width : " << ((_usepinwidth == 1) ? 1 : 0) << '\n';
+    COUT_AT(LogLevel::NET) << " routing : " << _name << "; num nets : " << nets.size() << "; use pin width : " << ((_usepinwidth == 1) ? 1 : 0) << '\n';
     //router.addObstacles(_obstacles);
     router.setModName(_name);
-    COUT << "setting module name : " << _name << '\n';
+    COUT_AT(LogLevel::NET) << "setting module name : " << _name << '\n';
     router.setusepinwidth((_usepinwidth == 1) ? true : false);
     // wide pattern bound only for small modules
     static const size_t SMALL_HIERARCHY_NETS = 10;
@@ -542,7 +542,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
                 fp = Geom::Rect(cx - hx, cy - hy, cx + hx, cy + hy);
               }
               escapeReserve[c.layer].push_back(fp);
-              COUT << "reserving escape for port " << epins[c.pin].name
+              COUT_AT(LogLevel::NET) << "reserving escape for port " << epins[c.pin].name
                    << " : layer " << c.layer << ' ' << fp.str()
                    << " (of " << c.fp.str() << ")\n";
             }
@@ -726,7 +726,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       nets[i]->route(router, l1, l2, obs, true, _uu, _bbox, _name);
       if (!nets[i]->unrouted()) { exactFirst.insert(nets[i]); return true; }
       exactFirst.erase(nets[i]);
-      COUT << "exact symmetry : " << nets[i]->name() << " does not route clear of the mirrored obstacles; routing the pair as before\n";
+      COUT_AT(LogLevel::NET) << "exact symmetry : " << nets[i]->name() << " does not route clear of the mirrored obstacles; routing the pair as before\n";
       nets[i]->clearRoutes();
       return false;
     };
@@ -765,7 +765,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         }
       }
       if (!why.empty()) {
-        COUT << "exact symmetry : mirror of " << a->name() << " not used for " << nets[i]->name() << " (" << why
+        COUT_AT(LogLevel::NET) << "exact symmetry : mirror of " << a->name() << " not used for " << nets[i]->name() << " (" << why
              << "); routing it under the guide\n";
         return false;
       }
@@ -819,10 +819,10 @@ void Module::route(Router::Router& router, const std::string& outdir)
       crossable[&sp] = ok && straddle;
       if (ok && straddle) {
         ok = false;
-        COUT << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name()
+        COUT_AT(LogLevel::NET) << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name()
              << " crosses the axis; the second net is the first's mirror with a crossover where they meet\n";
       } else if (!ok && sp.first->routable() && sp.second->routable()) {
-        COUT << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name()
+        COUT_AT(LogLevel::NET) << "exact symmetry : pair " << sp.first->name() << ',' << sp.second->name()
              << " is not mirrorable (pins not mirrored); routed under the guide\n";
       }
       return mirrorable[&sp] = ok;
@@ -906,13 +906,13 @@ void Module::route(Router::Router& router, const std::string& outdir)
       }
       std::vector<const Pin*> temp;
       for (auto& pc : pieces) temp.push_back(nets[i]->addTempVirtualPin(pc));
-      COUT << "crossover mirror : " << nets[i]->name() << " from " << a->name() << " : " << (total - dropped)
+      COUT_AT(LogLevel::NET) << "crossover mirror : " << nets[i]->name() << " from " << a->name() << " : " << (total - dropped)
            << " of " << total << " mirrored shape(s) kept whole, the rest clipped, " << pieces.size()
            << " piece(s); routing the crossover\n";
       nets[i]->route(router, routed, unrouted, obs, true, _uu, _bbox, _name);
       for (auto* p : temp) nets[i]->removeVirtualPin(p);
       if (nets[i]->unrouted()) {
-        COUT << "crossover mirror : " << nets[i]->name() << " did not close; routing it under the guide\n";
+        COUT_AT(LogLevel::NET) << "crossover mirror : " << nets[i]->name() << " did not close; routing it under the guide\n";
         nets[i]->clearRoutes();
         return false;
       }
@@ -942,7 +942,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       bool vert; long pos2;
       if (!n->routable() || !n->virtualpins().empty()) return false;
       if (!resolveSelfAxis(ss, vert, pos2)) {
-        COUT << "self symmetry : " << n->name() << " : its pins do not mirror onto themselves"
+        COUT_AT(LogLevel::NET) << "self symmetry : " << n->name() << " : its pins do not mirror onto themselves"
              << (ss.orient ? " about the given axis" : "") << "; routed as usual\n";
         return false;
       }
@@ -963,7 +963,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         if (lo && hi) ++across;
       }
       if (!across || half.size() < 2) {
-        COUT << "self symmetry : " << n->name() << " axis=" << ax.str()
+        COUT_AT(LogLevel::NET) << "self symmetry : " << n->name() << " axis=" << ax.str()
              << (across ? " : one pin, nothing to route on a side" : " : no pin across the axis")
              << "; routed as usual\n";
         return false;
@@ -976,7 +976,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       n->route(router, l1, l2, l3, true, _uu, _bbox, _name);
       n->setPins(full);
       if (n->unrouted()) {
-        COUT << "self symmetry : " << n->name() << " axis=" << ax.str()
+        COUT_AT(LogLevel::NET) << "self symmetry : " << n->name() << " axis=" << ax.str()
              << " : its half does not route clear of the mirrored obstacles; routed as usual\n";
         n->clearRoutes();
         return false;
@@ -1023,7 +1023,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
           mirror = mirrorShapes(sit->second->first->routeShapes(), vert, pos);
           router.setGuide(mirror, _devweight * router.baseUnitCost());
           guided = true;
-          COUT << "symmetric net : routing " << nets[i]->name() << " guided by "
+          COUT_AT(LogLevel::NET) << "symmetric net : routing " << nets[i]->name() << " guided by "
                << sit->second->first->name() << " mirrored about "
                << (vert ? "V:" : "H:") << pos << '\n';
         }
@@ -1144,15 +1144,17 @@ void Module::route(Router::Router& router, const std::string& outdir)
     auto routeAllNets = [&](const bool addAdjObstacles) -> bool {
       enforceAvoidOrder(nets);
       if (!_sympairs.empty() || !_selfsyms.empty()) enforceSymOrder(nets);
-      COUT << "ROUTING_ORDER attempt=" << router.attemptNo()
-           << " phase=" << (addAdjObstacles ? "adj-retry" : "base")
-           << ' ' << Router::Router::attemptModeName(router.attemptNo()) << " : ";
-      for (size_t i = 0; i < nets.size(); ++i) {
-        if (i) COUT << ", ";
-        COUT << nets[i]->name();
+      if (verboseAt(LogLevel::NET)) {
+        COUT << "ROUTING_ORDER attempt=" << router.attemptNo()
+             << " phase=" << (addAdjObstacles ? "adj-retry" : "base")
+             << ' ' << Router::Router::attemptModeName(router.attemptNo()) << " : ";
+        for (size_t i = 0; i < nets.size(); ++i) {
+          if (i) COUT << ", ";
+          COUT << nets[i]->name();
+        }
+        if (nets.empty()) COUT << "(none)";
+        COUT << '\n';
       }
-      if (nets.empty()) COUT << "(none)";
-      COUT << '\n';
       Geom::LayerRects netObstaclesRouted;
       bool anyUnrouted{false};
       std::vector<std::vector<size_t>> batches = buildBatches();
@@ -1218,22 +1220,24 @@ void Module::route(Router::Router& router, const std::string& outdir)
         Escape::Stats st;
         const bool ok = Escape::feasible(epins, obs, lm, &blocked, &reason, nullptr, &st);
         static const char* res[] = {"blocked", "inconclusive", "unsat", "sat"};
-        COUT << "pin escape SAT stats (" << when << ") : module=" << _name << " model="
+        COUT_AT(LogLevel::NET) << "pin escape SAT stats (" << when << ") : module=" << _name << " model="
              << (router.satPoint() ? "point" : "whole") << " pins=" << st.pins
              << " vars=" << st.vars << " clauses=" << st.clauses << " blocked_pins=" << st.blockedPins
              << " result=" << res[st.result + 2] << " seconds=" << st.seconds << '\n';
         if (ok) {
-          COUT << "pin escape SAT (" << when << ") : all " << epins.size() << " pins in "
+          COUT_AT(LogLevel::NET) << "pin escape SAT (" << when << ") : all " << epins.size() << " pins in "
                << _name << " have a guaranteed escape\n";
         } else {
-          COUT << "pin escape SAT (" << when << ") : " << _name << " is infeasible ("
-               << reason << ")\n";
+          // a finding after the route; before it, one of every attempt's inputs
+          const int lvl = std::string(when) == "post-route" ? LogLevel::RESULT : LogLevel::NET;
+          COUT_AT(lvl) << "pin escape SAT (" << when << ") : " << _name << " is infeasible ("
+                       << reason << ")\n";
           for (auto& b : blocked) {
-            COUT << "  no escape for pin : " << b;
+            std::string netName;
             for (const auto& ep : epins) {
-              if (ep.name == b) { blockedNets.insert(nets[ep.net]); COUT << " net " << nets[ep.net]->name(); break; }
+              if (ep.name == b) { blockedNets.insert(nets[ep.net]); netName = nets[ep.net]->name(); break; }
             }
-            COUT << '\n';
+            COUT_AT(lvl) << "  no escape for pin : " << b << (netName.empty() ? "" : " net " + netName) << '\n';
           }
         }
       }
@@ -1249,7 +1253,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       const size_t pinned0 = _routeorder.size();
       std::stable_partition(nets.begin() + pinned0, nets.end(),
         [&satBlocked](const Net* n) { return satBlocked.count(const_cast<Net*>(n)) > 0; });
-      COUT << "module " << _name << " : " << satBlocked.size()
+      COUT_AT(LogLevel::NET) << "module " << _name << " : " << satBlocked.size()
            << " net(s) with a pin the escape check could not clear, routing them first\n";
     }
 
@@ -1277,7 +1281,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       router.setDumpOpenNets(false);
       for (auto& n : _nets) n.second.clearRoutes();
       if (routeAllNets(false)) {
-        COUT << "module " << _name << " has unrouted nets; retrying with adjacent-layer pin obstacles\n";
+        COUT_AT(LogLevel::NET) << "module " << _name << " has unrouted nets; retrying with adjacent-layer pin obstacles\n";
         for (auto& n : _nets) n.second.clearRoutes();
         router.setDumpOpenNets(wantDump);
         routeAllNets(true);
@@ -1298,7 +1302,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
           v.noteAttempt(!v.unrouted() || !v.routeShapes().empty());
           if (v.barrenAttempts() >= router.hopelessAfter() && satBlocked.count(&v)) {
             v.setHopeless(true);
-            COUT << "module " << _name << " : net " << v.name() << " routed nothing in "
+            COUT_AT(LogLevel::NET) << "module " << _name << " : net " << v.name() << " routed nothing in "
                  << v.barrenAttempts() << " attempt(s); not retrying it\n";
           }
         }
@@ -1324,13 +1328,13 @@ void Module::route(Router::Router& router, const std::string& outdir)
     // fewest nets open.
     const int passes = router.effectiveReorderPasses(baseExpansions);
     if (passes < router.reorderPasses()) {
-      COUT << "module " << _name << " : base route took " << baseExpansions
+      COUT_AT(LogLevel::NET) << "module " << _name << " : base route took " << baseExpansions
            << " expansions; capping reorder at " << passes << " pass(es) instead of "
            << router.reorderPasses() << '\n';
     }
     const size_t pinned = _routeorder.size();
     if (bestUnrouted > 0 && passes > 0 && nets.size() > pinned + 1) {
-      COUT << "module " << _name << " has " << bestUnrouted
+      COUT_AT(LogLevel::NET) << "module " << _name << " has " << bestUnrouted
            << " unrouted net(s); promoting blocked nets up the routing order (up to "
            << passes << " pass(es))\n";
       NetsVec bestOrder = nets;
@@ -1373,7 +1377,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       int pass = 0;
       for (int iter = 0; pass < passes && iter < maxIters && bestUnrouted > 0; ++iter) {
         if (pass == Router::Router::RSMT_RELAX_AFTER_PASS && router.rsmtCorridor()) {
-          COUT << "module " << _name << " : relaxing RSMT corridors after "
+          COUT_AT(LogLevel::NET) << "module " << _name << " : relaxing RSMT corridors after "
                << pass << " reorder pass(es)\n";
           router.setRSMTCorridor(false);
         }
@@ -1391,7 +1395,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
           newOrder = normalize(std::move(newOrder));
           if (newOrder == nets) {
             randomOrder = true;
-            COUT << "module " << _name << " : promotion converged after " << pass
+            COUT_AT(LogLevel::NET) << "module " << _name << " : promotion converged after " << pass
                  << " pass(es); trying random net orderings (seed 0) for the rest\n";
           } else {
             nets = std::move(newOrder);
@@ -1421,11 +1425,11 @@ void Module::route(Router::Router& router, const std::string& outdir)
         openNets = openTail();
         tried[key] = openNets;
         ++pass;
-        COUT << "  reorder pass " << pass << "/" << passes << " : "
+        COUT_AT(LogLevel::NET) << "  reorder pass " << pass << "/" << passes << " : "
              << u << " unrouted (best so far " << std::min(u, bestUnrouted) << ")\n";
         if (u < bestUnrouted) { bestUnrouted = u; bestOrder = nets; stale = 0; }
         else if (++stale >= Router::Router::REORDER_STALE_LIMIT) {
-          COUT << "module " << _name << " : no improvement in "
+          COUT_AT(LogLevel::NET) << "module " << _name << " : no improvement in "
                << stale << " pass(es); stopping at " << pass << "/" << passes << '\n';
           break;
         }
@@ -1433,7 +1437,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       const bool reroute = (routedOrder != bestOrder);
       nets = bestOrder;
       if (reroute) {
-        COUT << "module " << _name << " : re-routing with best ordering ("
+        COUT_AT(LogLevel::NET) << "module " << _name << " : re-routing with best ordering ("
              << bestUnrouted << " unrouted)\n";
         attempt();
       }
@@ -1461,15 +1465,15 @@ void Module::route(Router::Router& router, const std::string& outdir)
         //COUT << "DEBUG found net : " << itn->second.name() << ' ' << itn->second.routeShapesWithPins().size() << '\n';
         if (!itn->second.excluded()) p.second->copyRects(itn->second.routeShapesWithPins());
         else {
-          COUT << "excluded : " << itn->second.name() << "\n";
+          COUT_AT(LogLevel::NET) << "excluded : " << itn->second.name() << "\n";
           for (auto& pin : itn->second.pins()) {
-            COUT << "pin : " << pin->name() << '\n';
+            COUT_AT(LogLevel::NET) << "pin : " << pin->name() << '\n';
             // copyRects appends a port, and the module's own boundary pin is a
             // member of its net -- so pin can be p.second and the append would
             // reallocate the vector being iterated. Walk a snapshot instead.
             const Ports ports = pin->ports();
             for (auto& port : ports) {
-              COUT << "port : " << port->name() << '\n';
+              COUT_AT(LogLevel::NET) << "port : " << port->name() << '\n';
               p.second->copyRects(port->shapes(), true);
             }
           }
@@ -1488,7 +1492,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         if (!n.second.excluded()) Geom::MergeLayerRects(laid, n.second.routeShapesWithPins());
       { TIME_MA(&checkTime); escapeCheck("post-route", &laid, true); }
     if (router.abutEscape() && router.abutSeen() > 0) {
-      COUT << "ABUT " << _name << " : " << router.abutSeen()
+      COUT_AT(LogLevel::NET) << "ABUT " << _name << " : " << router.abutSeen()
            << " pad check(s) against a shape already touching the pin, "
            << router.abutAllowed() << " allowed through on overlap\n";
     }
@@ -1507,7 +1511,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
 
 void Module::checkShort() const
 {
-  COUT << "Checking SHORTS for module : " << _name << '\n';
+  COUT_AT(LogLevel::NET) << "Checking SHORTS for module : " << _name << '\n';
   using namespace boost::polygon::operators;
   std::map<int, std::map<const Net*, PolySet>> byLayer;
   for (auto& n : _nets) {

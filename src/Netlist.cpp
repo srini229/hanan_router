@@ -52,7 +52,7 @@ Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const D
       auto aname = l.find("abstract_name");
       if (lname != l.end()) {
         auto modu = new Module(*lname, (aname != l.end() ? *aname : *lname), 1, _uu);
-        COUT << "adding leaf : " << *lname << std::endl;
+        COUT_AT(LogLevel::ELEMENT) << "adding leaf : " << *lname << std::endl;
         for (auto& g : globalNets) {
           auto p = modu->addPin(g);
           modu->addNet(g);
@@ -72,7 +72,7 @@ Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const D
                        << "'; ignoring duplicate\n";
                   continue;
                 }
-                COUT << tname << std::endl;
+                COUT_AT(LogLevel::ELEMENT) << tname << std::endl;
                 auto p = modu->addPin(tname);
                 modu->addNet(tname);
                 modu->net(tname)->addPin(p);
@@ -121,11 +121,11 @@ Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const D
         auto aname = m.find("abstract_name");
         auto modu = new Module(*mname, (aname != m.end() ? *aname : *mname), 0, _uu);
         auto params = m.find("parameters");
-        COUT << "adding module : " << *mname << '\n';
+        COUT_AT(LogLevel::NET) << "adding module : " << *mname << '\n';
         if (params != m.end()) {
           for (auto& p : *params) {
             modu->addPin(p);
-            COUT << p << '\n';
+            COUT_AT(LogLevel::ELEMENT) << p << '\n';
           }
         }
         for (auto& g : globalNets) {
@@ -149,7 +149,7 @@ Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const D
             Placement::Instance* instptr{nullptr};
             if (iname != inst.end() && mname != inst.end()) {
               instptr = modu->addInstance(*iname, *mname, tr);
-              COUT << *iname << ' ' << *mname << '\n';
+              COUT_AT(LogLevel::ELEMENT) << *iname << ' ' << *mname << '\n';
             }
             if (instptr) {
               auto famap = inst.find("fa_map");
@@ -162,8 +162,8 @@ Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const D
                     continue;
                   }
                   const Net* n = &(modu->addNet(*itact));
-                  COUT << "net : " << *itact << '\n';
-                  COUT << "pin : " << *itform << '\n';
+                  COUT_AT(LogLevel::ELEMENT) << "net : " << *itact << '\n';
+                  COUT_AT(LogLevel::ELEMENT) << "pin : " << *itform << '\n';
                   modu->addTmpPin(n, instptr, *itform);
                 }
               }
@@ -271,7 +271,7 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
     _valid = 0;
     return;
   }
-  COUT << "Reading LEF file " << leffile << '\n';
+  COUT_AT(LogLevel::NET) << "Reading LEF file " << leffile << '\n';
   std::string line;
   bool inMacro{false}, inPin{false}, inObs{false}, inPort{false}, inUnits{false};
   Module* curr_module{nullptr};
@@ -286,7 +286,7 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
     std::stringstream ss(line);
     if (line.find("MACRO ") != npos) {
       ss >> str >> macroName;
-      COUT << "macro " << macroName << '\n';
+      COUT_AT(LogLevel::ELEMENT) << "macro " << macroName << '\n';
       if (_loadedMacros.find(macroName) != _loadedMacros.end()) {
         while (std::getline(ifs, line)) {
           if (line.find("END") != npos && line.find(macroName) != npos) break;
@@ -297,7 +297,7 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
       auto it = _modules.find(macroName);
       if (it != _modules.end()) {
         curr_module =  it->second;
-        COUT << "loading macro " << macroName << '\n';
+        COUT_AT(LogLevel::ELEMENT) << "loading macro " << macroName << '\n';
         _loadedMacros.insert(macroName);
       }
       inMacro = true;
@@ -333,7 +333,7 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
     }
     if (!inUnits && line.find("UNITS") != npos) {
       inUnits = true;
-      COUT << "in units\n";
+      COUT_AT(LogLevel::ELEMENT) << "in units\n";
       continue;
     }
     if (inMacro && curr_module) {
@@ -356,7 +356,7 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
       } else {
         CERR << "ignoring invalid DATABASE units : " << macroUnits << std::endl;
       }
-      COUT << "using scale : " << units << std::endl;
+      COUT_AT(LogLevel::ELEMENT) << "using scale : " << units << std::endl;
     }
     if (inPin && curr_pin && line.find("PORT") != npos) {
       inPort = true;
@@ -400,7 +400,7 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
       }
     }
   }
-  COUT << "units : " << units << '\n';
+  COUT_AT(LogLevel::NET) << "units : " << units << '\n';
   ifs.close();
 }
 

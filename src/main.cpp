@@ -82,9 +82,11 @@ int main(int argc, char* argv[])
   try {
     uu = std::stoi(parseArgs(argc, argv, "-uu"));
   } catch (const std::exception& e) {}
-  COUT << "Using options :";
-  for (int i = 1; i < argc; ++i) COUT << ' ' << argv[i];
-  COUT << std::endl;
+  if (verboseAt(LogLevel::NET)) {        // the "Effective settings" line below is the banner
+    COUT << "Using options :";
+    for (int i = 1; i < argc; ++i) COUT << ' ' << argv[i];
+    COUT << std::endl;
+  }
 
   // RSMT corridors use the Borah-Owens-Irwin edge-substitution heuristic
   // (IEEE TCAD 1994); see src/borah.h.
@@ -242,14 +244,14 @@ int main(int argc, char* argv[])
     netlist.route(hrdb, outdir);
     int open = netlist.totalUnrouted();
     if (const int sym = netlist.symUnrouted()) {
-      COUT << "hierarchies with symmetric pairs left " << sym
+      COUT_AT(LogLevel::NET) << "hierarchies with symmetric pairs left " << sym
            << " net(s) open; re-routing them with the symmetry guide on planar distance only\n";
       const bool hard = hrdb.hardSymmetry();
       hrdb.setGuideLayers(false);       // the partner may leave the guide's layers to let other nets by
       hrdb.setHardSymmetry(false);      // and need not be the first net's exact mirror
       netlist.reroute(hrdb, outdir, true);
       if (netlist.symUnrouted() > sym) {
-        COUT << "planar guide left " << netlist.symUnrouted() << " net(s) open against " << sym
+        COUT_AT(LogLevel::NET) << "planar guide left " << netlist.symUnrouted() << " net(s) open against " << sym
              << "; re-routing those hierarchies as before\n";
         hrdb.setGuideLayers(true);
         hrdb.setHardSymmetry(hard);
@@ -258,7 +260,7 @@ int main(int argc, char* argv[])
       open = netlist.totalUnrouted();
     }
     if (open > 0) {
-      COUT << "centre-track pin escape left " << open
+      COUT_AT(LogLevel::NET) << "centre-track pin escape left " << open
            << " net(s) open; re-routing with corner pin-escape points\n";
       hrdb.setCornerEscape(true);
       hrdb.setDumpOpenNets(true);       // last pass: write a debug LEF for any net
@@ -273,7 +275,7 @@ int main(int argc, char* argv[])
       open = netlist.totalUnrouted();
     }
     if (open > 0 && !hrdb.padHaloLines() && !checkArg(argc, argv, "-nohalofallback")) {
-      COUT << "corner pin escape left " << open << " net(s) open; re-routing with via-pad halo grid lines\n";
+      COUT_AT(LogLevel::NET) << "corner pin escape left " << open << " net(s) open; re-routing with via-pad halo grid lines\n";
       const int before = open;
       const bool corner = hrdb.cornerEscape();
       hrdb.setPadHaloLines(true);       // lines where a via pad clears an obstacle, paid for only where a net is open
@@ -281,7 +283,7 @@ int main(int argc, char* argv[])
       netlist.reroute(hrdb, outdir);
       open = netlist.totalUnrouted();
       if (open > before) {              // the denser grid lost more than it won: the pass before it, again
-        COUT << "via-pad halo grid lines left " << open << " net(s) open against " << before
+        COUT_AT(LogLevel::NET) << "via-pad halo grid lines left " << open << " net(s) open against " << before
              << "; re-routing the open hierarchies as before\n";
         hrdb.setPadHaloLines(false);
         hrdb.setCornerEscape(corner);

@@ -26,6 +26,11 @@ inline bool verboseAt(const int level) { return verboseLevel() >= level; }
 // Retained spelling of the old boolean gate: "anything beyond results".
 inline bool verboseLog() { return verboseAt(LogLevel::NET); }
 #define COUT threadLog() //<< __PRETTY_FUNCTION__ << " -:- "
+// COUT_AT(level) << ... : a log line printed only at that verbosity or above.
+// Only the print is gated (the operands are not evaluated below the level), so
+// never put work with side effects inside the stream expression.
+// (a one-shot for, not an if: safe before an else, no dangling-else warning)
+#define COUT_AT(lvl) for (bool coutAtOnce_ = verboseAt(lvl); coutAtOnce_; coutAtOnce_ = false) COUT
 #define CERR std::cerr //<< __PRETTY_FUNCTION__ << " -:- "
 
 class TimeMeasure {
@@ -43,7 +48,7 @@ class TimeMeasure {
       auto difft = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - _begin);
       if (_rt) {
         (*_rt) += difft;
-      } else {
+      } else if (verboseAt(LogLevel::NET)) {  // the run's total is in main's RUNTIME line
         COUT << _name << " runtime : " << difft.count()/1.e9 << "(s)\n";
       }
     }

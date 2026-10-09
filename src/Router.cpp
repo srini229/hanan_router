@@ -104,15 +104,15 @@ CostFn::CostFn(const DRC::LayerInfo& lf)
   }
   if (_minMetalCost >= COST_MAX) _minMetalCost = 1;
   for (int i = 0; i <= _topRoutingLayer; ++i) {
-    COUT << "layer : " << i << " cost : " << _layerHCost[i] << ' ' << _layerVCost[i] << '\n';
+    COUT_AT(LogLevel::ELEMENT) << "layer : " << i << " cost : " << _layerHCost[i] << ' ' << _layerVCost[i] << '\n';
   }
-  COUT << "cheapest metal cost (used inside pin neighbourhoods) : " << _minMetalCost << '\n';
+  COUT_AT(LogLevel::ELEMENT) << "cheapest metal cost (used inside pin neighbourhoods) : " << _minMetalCost << '\n';
   for (int i = 0; i <= _topRoutingLayer; ++i) {
     if (i > 0) {
-      COUT << "layerPairCost : " << i << ' ' << i - 1 << ' ' << _layerPairCost[i][i-1] << '\n';
+      COUT_AT(LogLevel::ELEMENT) << "layerPairCost : " << i << ' ' << i - 1 << ' ' << _layerPairCost[i][i-1] << '\n';
     }
     if (i < _topRoutingLayer) {
-      COUT << "layerPairCost : " << i << ' ' << i + 1 << ' ' << _layerPairCost[i][i+1] << '\n';
+      COUT_AT(LogLevel::ELEMENT) << "layerPairCost : " << i << ' ' << i + 1 << ' ' << _layerPairCost[i][i+1] << '\n';
     }
   }
 }
@@ -379,7 +379,7 @@ void CostFn::updatendr(const std::map<int, DRC::Direction>& ndrdir, const std::s
       _layerVCost[it.first] = COST_MAX;
       _layerHCost[it.first] = mincost;
     }
-    COUT << "ndr dir : " << it.first << ' ' << _layerVCost[it.first] << ' ' << _layerHCost[it.first] << '\n';
+    COUT_AT(LogLevel::ELEMENT) << "ndr dir : " << it.first << ' ' << _layerVCost[it.first] << ' ' << _layerHCost[it.first] << '\n';
   }
   if (!preflayers.empty()) {
     for (int i = 0; i <= _topRoutingLayer; ++i) {
@@ -400,7 +400,7 @@ void CostFn::updatendr(const std::map<int, DRC::Direction>& ndrdir, const std::s
   }
   if (!preflayers.empty() || !ndrdir.empty()) {
     for (int i = 0; i <= _topRoutingLayer; ++i) {
-      COUT << "layer cost (" << i << ") : " << _layerHCost[i] << ' ' << _layerVCost[i] << '\n';
+      COUT_AT(LogLevel::ELEMENT) << "layer cost (" << i << ") : " << _layerHCost[i] << ' ' << _layerVCost[i] << '\n';
     }
   }
 }
@@ -441,7 +441,7 @@ void CostFn::setViaFromResistance(const DRC::LayerInfo& lf)
     _baseLayerPairCost[l.first][l.second] = _baseLayerPairCost[l.second][l.first] = c;
     const CostType m = std::min(std::min(_layerHCost[l.first], _layerVCost[l.first]),
                                 std::min(_layerHCost[l.second], _layerVCost[l.second]));
-    COUT << "via " << layers[i]->name() << " : " << layers[i]->meanR() << " ohm, cost " << c
+    COUT_AT(LogLevel::ELEMENT) << "via " << layers[i]->name() << " : " << layers[i]->meanR() << " ohm, cost " << c
          << (m < COST_MAX ? " = " + std::to_string(static_cast<long long>(c / m)) + " of the cheaper metal" : "") << '\n';
   }
   markCostTablesDirty();
@@ -484,10 +484,12 @@ Router::Router(const DRC::LayerInfo& lf) : _cf{lf}, _sol{nullptr}, _minLayer{INT
              << (mlayer->width() + mlayer->minSpace()) << ")\n";
       }
       _minarea.push_back(mlayer->minArea());
-      if (mlayer->unitC() > 0) COUT << "layer capacitance : " << mlayer->name() << ' ' << mlayer->unitC() << " aF/um\n";
-      COUT << "layer : " << i << " width : " << _widthx.back() << " space : " << _spacex.back() << " v : " << _cf.isVert(i) << " h : " << _cf.isHor(i);
-      if (_minarea.back() > 0) COUT << " minArea : " << _minarea.back();
-      COUT << '\n';
+      if (verboseAt(LogLevel::ELEMENT)) {
+        if (mlayer->unitC() > 0) COUT << "layer capacitance : " << mlayer->name() << ' ' << mlayer->unitC() << " aF/um\n";
+        COUT << "layer : " << i << " width : " << _widthx.back() << " space : " << _spacex.back() << " v : " << _cf.isVert(i) << " h : " << _cf.isHor(i);
+        if (_minarea.back() > 0) COUT << " minArea : " << _minarea.back();
+        COUT << '\n';
+      }
     }
   }
   _aboveViaLayer.resize(_widthx.size(), -1);
@@ -512,7 +514,7 @@ Router::Router(const DRC::LayerInfo& lf) : _cf{lf}, _sol{nullptr}, _minLayer{INT
     }
   }
   for (unsigned i = 0; i < _aboveViaLayer.size(); ++i) {
-      COUT << "layer : " << i << " above : " << _aboveViaLayer[i] << " below : " << _belowViaLayer[i] << '\n';
+      COUT_AT(LogLevel::ELEMENT) << "layer : " << i << " above : " << _aboveViaLayer[i] << " below : " << _belowViaLayer[i] << '\n';
   }
   _minLayer = lf.signalBottomLayer();
   _maxLayer = lf.signalTopLayer();
@@ -522,10 +524,10 @@ Router::Router(const DRC::LayerInfo& lf) : _cf{lf}, _sol{nullptr}, _minLayer{INT
       floorc = std::min(floorc, std::min(_cf.hcost(z), _cf.vcost(z)));
     }
     _cf.setRelaxFloor(floorc);
-    COUT << "pin-neighbourhood relaxed cost floor : " << floorc << '\n';
+    COUT_AT(LogLevel::ELEMENT) << "pin-neighbourhood relaxed cost floor : " << floorc << '\n';
   }
   _maxRoutingLayer = static_cast<int>(_widthx.size()) - 1;
-  COUT << "min routing layer : " << LAYER_NAMES[_minLayer] << " max routing layer : " << LAYER_NAMES[_maxLayer] << '\n';
+  COUT_AT(LogLevel::ELEMENT) << "min routing layer : " << LAYER_NAMES[_minLayer] << " max routing layer : " << LAYER_NAMES[_maxLayer] << '\n';
   _nodes.clear();
   _nodes.resize(_maxLayer + 1);
   constructVias();
@@ -1951,7 +1953,7 @@ void Router::generateHananGrid()
       if (x >= _bbox.xmin() && x <= _bbox.xmax()) { ++nx; inx += xcoords.count(x); }
     for (const int y : _zoneYCoords)
       if (y >= _bbox.ymin() && y <= _bbox.ymax()) { ++ny; iny += ycoords.count(y); }
-    COUT << "COUPLING grid " << _name << " : " << inx << " of " << nx << " zone x-line(s) and " << iny << " of " << ny
+    COUT_AT(LogLevel::NET) << "COUPLING grid " << _name << " : " << inx << " of " << nx << " zone x-line(s) and " << iny << " of " << ny
          << " zone y-line(s) in the search box are grid lines\n";
   }
   for (auto& l : _tobstacles) {
@@ -2047,7 +2049,7 @@ void Router::fillSameNetGaps(Geom::LayerRects& sol) const
         if (std::any_of(net.begin(), net.end(), [&g](const Geom::Rect& r) { return r.contains(g); })) continue;
         if (std::any_of(fill.begin(), fill.end(), [&g](const Geom::Rect& r) { return r.contains(g); })) continue;
         if (padClear(z, g)) fill.push_back(g);
-        else COUT << "SAMENET_GAP " << _name << " layer " << LAYER_NAMES[z] << " : " << g.str() << " : fill blocked\n";
+        else COUT_AT(LogLevel::NET) << "SAMENET_GAP " << _name << " layer " << LAYER_NAMES[z] << " : " << g.str() << " : fill blocked\n";
       }
     }
     l.second.insert(l.second.end(), fill.begin(), fill.end());
@@ -2109,7 +2111,7 @@ void Router::enforceMinAreaShapes(Geom::LayerRects& sol) const
       PRects prects;
       get_max_rectangles(prects, one);
       if (prects.size() != 1) {
-        COUT << "MINAREA " << _name << " layer " << LAYER_NAMES[z]
+        COUT_AT(LogLevel::NET) << "MINAREA " << _name << " layer " << LAYER_NAMES[z]
              << " : shape area=" << a << " need=" << need
              << " : not a single rectangle, left alone\n";
         continue;
@@ -2122,7 +2124,7 @@ void Router::enforceMinAreaShapes(Geom::LayerRects& sol) const
         if (cross <= 0) continue;
         Geom::Rect g(pad);
         if (extendToLength(g, z, vert, static_cast<int>((need + cross - 1) / cross))) {
-          COUT << "MINAREA " << _name << " layer " << LAYER_NAMES[z]
+          COUT_AT(LogLevel::NET) << "MINAREA " << _name << " layer " << LAYER_NAMES[z]
                << " : pad " << pad.str() << " area=" << a
                << " grown to " << g.str() << " area="
                << (1LL * g.width() * g.height()) << '\n';
@@ -2132,7 +2134,7 @@ void Router::enforceMinAreaShapes(Geom::LayerRects& sol) const
         }
       }
       if (!done) {
-        COUT << "MINAREA " << _name << " layer " << LAYER_NAMES[z]
+        COUT_AT(LogLevel::NET) << "MINAREA " << _name << " layer " << LAYER_NAMES[z]
              << " : pad " << pad.str() << " area=" << a << " need=" << need
              << " : no legal extension\n";
       }
@@ -2250,7 +2252,7 @@ void Router::buildSol(Geom::LayerRects& sol)
         _sollen += std::abs(n->x() - parent->x()) + std::abs(n->y() - parent->y());
         Geom::Rect run = Geom::Rect(n->x(), n->y(), parent->x(), parent->y()).bloatby(extnx1, extny1, extnx2, extny2);
         if (minArea(n->z()) > 0 && !applyMinArea(run, n->z(), n->x() == parent->x()))
-          COUT << "MINAREA " << _name << " layer " << LAYER_NAMES[n->z()] << " : " << run.str() << " : no legal extension\n";
+          COUT_AT(LogLevel::NET) << "MINAREA " << _name << " layer " << LAYER_NAMES[n->z()] << " : " << run.str() << " : no legal extension\n";
         sol[n->z()].push_back(run);
         stackAt = nullptr;
 #if DEBUG
@@ -2509,7 +2511,7 @@ Geom::Rect keepoutExtent(const LayerPolySet& ptobstaclesNoHole)
 Geom::LayerRects Router::findSol()
 {
   TIME_M();
-  COUT << "routing : " << _name << '\n';
+  COUT_AT(LogLevel::NET) << "routing : " << _name << '\n';
   _relaxSrcViaEscape = false;
   _relaxTgtViaEscape = false;
   static std::string debugplot{getenv("HANAN_DEBUG_WIRE") ? getenv("HANAN_DEBUG_WIRE") : ""};
@@ -2544,7 +2546,7 @@ Geom::LayerRects Router::findSol()
         flushNodes();
         createSourceTargetNodes();
       }
-      COUT << "num src : " << _sources.size() << " tgt : " << _targets.size() << std::endl;
+      COUT_AT(LogLevel::NET) << "num src : " << _sources.size() << " tgt : " << _targets.size() << std::endl;
       if (verboseLog()) {
         for (auto& s : _sources) {
           s->print("source : ");
@@ -2661,12 +2663,12 @@ Geom::LayerRects Router::findSol()
         _bbox.expand((side - pregridbbox.width()) / 2, (side - pregridbbox.height()) / 2);
         generateHananGrid();
         connected = escapesConnected();
-        COUT << "search window widened to a square for " << _name << " in pass " << attempt
+        COUT_AT(LogLevel::NET) << "search window widened to a square for " << _name << " in pass " << attempt
              << (connected ? " : a target is reachable\n" : " : still no target reachable\n");
       }
       if (!connected) {
         ++_memoHits;
-        COUT << "search skipped for " << _name << " in pass " << attempt
+        COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass " << attempt
              << " : no target is reachable from any source"
              << (attempt == 0 ? "; the reverse pass cannot differ, wire is open" : "") << '\n';
         if (memoise) _failedSearches.insert(key);
@@ -2678,7 +2680,7 @@ Geom::LayerRects Router::findSol()
       }
       if (memoise && _failedSearches.count(key)) {
         ++_memoHits;
-        COUT << "search skipped for " << _name << " in pass " << attempt
+        COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass " << attempt
              << " : identical problem already failed\n";
         clearPQ();
         _hanangridv.clear();
@@ -2689,7 +2691,7 @@ Geom::LayerRects Router::findSol()
       std::vector<unsigned> layerExpansions(_maxLayer + 1, 0);
       const bool patterned = !_noPattern && patternRoute();
       if (patterned) {
-        COUT << "sol found with pattern! cost " << _sol->fcost() << " for " << _name << std::endl;
+        COUT_AT(LogLevel::NET) << "sol found with pattern! cost " << _sol->fcost() << " for " << _name << std::endl;
       }
       bool exhausted = false;   // queue ran dry (vs. the expansion budget)
       while (!patterned) {
@@ -2697,7 +2699,7 @@ Geom::LayerRects Router::findSol()
         if (!t) { exhausted = true; break; }
         if (isTarget(t)) {
           _sol = t;
-          COUT << "sol found with " << _expansions << " expansions! cost " << t->fcost() << " for " << _name << std::endl;
+          COUT_AT(LogLevel::NET) << "sol found with " << _expansions << " expansions! cost " << t->fcost() << " for " << _name << std::endl;
           if (verboseAt(LogLevel::TRACE))
           for (unsigned i = 0; i < layerExpansions.size(); ++i) {
             COUT << "\texpanded : " << i << ' ' << layerExpansions[i] << '\n';
@@ -2717,7 +2719,7 @@ Geom::LayerRects Router::findSol()
       }
       if (!_sol) {
         if (memoise) _failedSearches.insert(key);
-        COUT << "search failed in pass " << attempt << " for " << _name << " after " << _expansions << " expansions!\n";
+        COUT_AT(LogLevel::NET) << "search failed in pass " << attempt << " for " << _name << " after " << _expansions << " expansions!\n";
         if (verboseAt(LogLevel::TRACE))
         for (unsigned i = 0; i < layerExpansions.size(); ++i) {
           COUT << "\texpanded : " << i << ' ' << layerExpansions[i] << '\n';
@@ -2737,13 +2739,13 @@ Geom::LayerRects Router::findSol()
       if (_sol) break;
       // undirected grid: a drained forward pass proves the reverse pass futile
       if (sourceBoxedIn) {
-        COUT << "search skipped for " << _name << " in pass 1 : pass 0 exhausted its region without reaching a target; the reverse pass cannot differ\n";
+        COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass 1 : pass 0 exhausted its region without reaching a target; the reverse pass cannot differ\n";
         break;
       }
     }
     if (!_sol && _usepinwidth && minExpansions < 1000) {
       _bbox.expand(_bbox.width(), _bbox.height());
-      COUT << "retrying " << _name << " with pin width escape\n";
+      COUT_AT(LogLevel::NET) << "retrying " << _name << " with pin width escape\n";
 #if DEBUG
 #else
       if (!debugplot.empty() && (debugplot == "1" || debugplot == _name || _debugplot))
@@ -2788,7 +2790,7 @@ Geom::LayerRects Router::findSol()
         if (!t) break;
         if (isTarget(t)) {
           _sol = t;
-          COUT << "sol found with pin width for " << _name << " after " << _expansions << " expansions!\n";
+          COUT_AT(LogLevel::NET) << "sol found with pin width for " << _name << " after " << _expansions << " expansions!\n";
           if (verboseAt(LogLevel::TRACE))
           for (unsigned i = 0; i < escLayerExpansions.size(); ++i) {
             COUT << "\texpanded : " << i << ' ' << escLayerExpansions[i] << '\n';
@@ -2802,7 +2804,7 @@ Geom::LayerRects Router::findSol()
         if (_expansions >= _maxExpansions) break;
       }
       if (!_sol) {
-        COUT << "pin width also failed for " << _name << " after " << _expansions << " expansions!\n";
+        COUT_AT(LogLevel::NET) << "pin width also failed for " << _name << " after " << _expansions << " expansions!\n";
       }
       clearPQ();
       _hanangridv.clear();
@@ -2818,11 +2820,11 @@ Geom::LayerRects Router::findSol()
       for (auto stage : {0, 1}) {
         if (stage == 0) {
           _relaxSrcViaEscape = true;
-          COUT << "retrying " << _name << " with via escape relaxed at source (min spacing "
+          COUT_AT(LogLevel::NET) << "retrying " << _name << " with via escape relaxed at source (min spacing "
                << MIN_ESCAPE_SPACE << ")\n";
         } else {
           _relaxTgtViaEscape = true;
-          COUT << "via escape relaxed at source failed for " << _name
+          COUT_AT(LogLevel::NET) << "via escape relaxed at source failed for " << _name
                << ", also relaxing at target\n";
         }
         _sources.clear();
@@ -2846,7 +2848,7 @@ Geom::LayerRects Router::findSol()
           if (!t) break;
           if (isTarget(t)) {
             _sol = t;
-            COUT << "sol found with via escape relaxed for " << _name << " after " << _expansions << " expansions!\n";
+            COUT_AT(LogLevel::NET) << "sol found with via escape relaxed for " << _name << " after " << _expansions << " expansions!\n";
             if (verboseAt(LogLevel::TRACE))
             for (unsigned i = 0; i < relaxLayerExpansions.size(); ++i) {
               COUT << "\texpanded : " << i << ' ' << relaxLayerExpansions[i] << '\n';
@@ -2860,7 +2862,7 @@ Geom::LayerRects Router::findSol()
           if (_expansions >= _maxExpansions) break;
         }
         if (!_sol) {
-          COUT << "via escape relax stage failed for " << _name << " after " << _expansions << " expansions!\n";
+          COUT_AT(LogLevel::NET) << "via escape relax stage failed for " << _name << " after " << _expansions << " expansions!\n";
           if (verboseAt(LogLevel::TRACE))
           for (unsigned i = 0; i < relaxLayerExpansions.size(); ++i) {
             COUT << "\texpanded : " << i << ' ' << relaxLayerExpansions[i] << '\n';
@@ -2875,13 +2877,13 @@ Geom::LayerRects Router::findSol()
       if (_sol) {
         buildSol(sol);
       } else {
-        COUT << "via escape relaxed at source and target still failed for " << _name << "!\n";
+        COUT_AT(LogLevel::NET) << "via escape relaxed at source and target still failed for " << _name << "!\n";
       }
       _relaxSrcViaEscape = false;
       _relaxTgtViaEscape = false;
     }
     if (!_sol) {
-      COUT << "sol not found for " << _name << "!\n";
+      COUT_AT(LogLevel::NET) << "sol not found for " << _name << "!\n";
     }
   } else {
     COUT << "source or target empty! " << _sources.empty() << ' ' << _targets.empty() << '\n';
@@ -2892,7 +2894,7 @@ Geom::LayerRects Router::findSol()
 #endif
   {
     plot();
-    printSol();
+    if (verboseAt(LogLevel::ELEMENT)) printSol();   // the dump files are the product; the log copy is per-element
     writeLEF("SOL", &sol);
   }
   _lastSolFound = (_sol != nullptr);
@@ -3461,7 +3463,7 @@ bool Router::pruneDeadEscapes()
     *set = std::move(keep);
   }
   if (removed) {
-    COUT << "pruned " << removed << " blocked escape point(s) for " << _name << '\n';
+    COUT_AT(LogLevel::NET) << "pruned " << removed << " blocked escape point(s) for " << _name << '\n';
   }
   return removed > 0;
 }
@@ -3514,7 +3516,7 @@ void Router::createSourceTargetNodes()
             if (a.second.xmax() != b.second.xmax()) return a.second.xmax() < b.second.xmax();
             return a.second.ymax() < b.second.ymax();
           });
-        COUT << "seeding " << _maxSeedPolys << " of " << cands.size() << ' '
+        COUT_AT(LogLevel::NET) << "seeding " << _maxSeedPolys << " of " << cands.size() << ' '
              << (src ? "source" : "target") << " pin polygon(s) nearest the other end for "
              << _name << '\n';
         cands.resize(_maxSeedPolys);
@@ -4001,7 +4003,7 @@ void Router::writeLEF(const std::string& prefix, const Geom::LayerRects* sol) co
 {
   auto name(prefix + "_" + _modname + "_" + _name);
   std::replace(name.begin(), name.end(), '/', '+');
-  COUT << "writing LEF file : " << name << ".lef\n";
+  COUT_AT(LogLevel::NET) << "writing LEF file : " << name << ".lef\n";
   std::ofstream ofs(name + (sol ? "_sol.lef" : ".lef"));
   if (ofs.is_open()) {
     ofs << "MACRO " << name << "\n";

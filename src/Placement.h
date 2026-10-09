@@ -174,8 +174,10 @@ class Net {
       Pin *npin = new Pin(_name + "_vp_" + std::to_string(_vpins.size()), true);
       npin->copyRects(r);
       _vpins.insert(npin);
-      COUT << "Net : " << _name << " : added virtual pin : ";
-      npin->print();
+      if (verboseAt(LogLevel::NET)) {
+        COUT << "Net : " << _name << " : added virtual pin : ";
+        npin->print();
+      }
     }
     const std::string& name() const { return _name; }
     void route(Router::Router& r, const Geom::LayerRects& l1, const Geom::LayerRects& l2, const Geom::LayerRects& l3, const bool update, const int uu, const Geom::Rect& bbox, const std::string& modname);
@@ -305,7 +307,7 @@ class Net {
     bool isDetour() const { return _detour ? true : false; }
     void setClockDriver(const std::string& driver) { _driver = driver; }
     void addObstacle(const int layer, const Geom::Rect& r) {
-      COUT << "Adding obstacle to net : " << _name << " layer : " << layer << ' ' << r.str() << '\n';
+      COUT_AT(LogLevel::NET) << "Adding obstacle to net : " << _name << " layer : " << layer << ' ' << r.str() << '\n';
       _obstacles[layer].push_back(r);
     }
     void writeLEF(const std::string& modname, const int uu, const Geom::Rect& bbox, const Geom::LayerRects* obs[]) const;
@@ -721,11 +723,11 @@ class Netlist {
         if (it == parents.end()) continue;
         for (auto p : it->second) if (dirty.insert(p).second) work.push_back(p);
       }
-      COUT << "re-routing " << work.size() << " of " << _modules.size()
+      COUT_AT(LogLevel::NET) << "re-routing " << work.size() << " of " << _modules.size()
            << " hierarchies : " << open << " with open nets, "
            << (work.size() - open) << " parent(s) of those; "
            << (_modules.size() - work.size()) << " skipped\n";
-      for (auto m : work) COUT << "  re-route : " << m->name() << '\n';
+      for (auto m : work) COUT_AT(LogLevel::NET) << "  re-route : " << m->name() << '\n';
       for (auto m : work) m->resetRoutes();
       route(r, outdir);
       return static_cast<int>(work.size());

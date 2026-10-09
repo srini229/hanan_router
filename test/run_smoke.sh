@@ -319,12 +319,12 @@ run_case simple "BLOCK_B_CONC_0.def" \
 
 # 3. NDR: per-module widths/spaces, preferred layers, virtual pin, clock driver
 LOGMUST="added virtual pin|clock net : D with driver : J_1/Y"
-run_case ndr_full "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
+run_case ndr_full "TEST_CONC_0.def,BLOCK_B_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/test.netlist.json -l $IN/test.lef -ndr $IN/ndr.json
 
 # 4. NDR: do_not_route + per-net NDR + net-scoped obstacles
 LOGMUST="excluding net : Y|Adding obstacle to net : D"
-run_case ndr_donotroute "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
+run_case ndr_donotroute "TEST_CONC_0.def,BLOCK_B_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/test.netlist.json -l $IN/test.lef -ndr $IN/smoke_ndr1.json
 
 # 5. NDR: module-level obstacles applied to all nets
@@ -360,7 +360,7 @@ unset HANAN_DEBUG_WIRE HANAN_DEBUG_NET
 
 # 9. NDR: per-layer directions, large_detour, routing_order, use_pin_width
 LOGMUST="use pin width : 1"
-run_case ndr_extras "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
+run_case ndr_extras "TEST_CONC_0.def,BLOCK_B_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/test.netlist.json -l $IN/test.lef -ndr $IN/smoke_ndr4.json
 
 # 10. layers.json with the optional MinL/MaxL/EndToEnd/Offset keys
@@ -376,7 +376,7 @@ run_case layers_ext "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
 #      significant: it also corrupts the derived M1 spacing) value. LOGMUST
 #      confirms M1 (layer index 2) parses to width 32, not 0.
 LOGMUST="layer : 2 width : 32 "
-run_case layers_float_width "TEST_CONC_0.def,BLOCK_B_CONC_0.def" -v \
+run_case layers_float_width "TEST_CONC_0.def,BLOCK_B_CONC_0.def" -v 2 \
   -d $IN/layers_float_width.json -p $IN/test.netlist.json -l $IN/test.lef
 
 # 11. leaf LEF with an OBS section (macro obstacles transformed into instances)
@@ -396,7 +396,7 @@ run_case many_obstacles "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
 run_case uil_stage "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
   -d $IN/layers.json -p $IN/test.netlist.json -l $IN/test.lef
 LOGMUST="loading macro BLOCK_B_CONC_0"
-run_case uil_reuse "" \
+run_case uil_reuse "" -v 2 \
   -d $IN/layers.json -p $IN/test.netlist.json -l $IN/test.lef -uil $IN/smoke_out/uil_stage
 
 # 15. ViaArrayGenerators testcase from the README
@@ -467,7 +467,7 @@ run_case m1_pin_adj_obstacle "M1ADJ_CONC_0.def" \
 #     connects; LOGMUST checks the pin was recognised, NETROUTED that A routed.
 LOGMUST="protecting unconnected pin I_U/P"
 NETROUTED="A"
-run_case unconnected_pin "UNCONN_CONC_0.def" \
+run_case unconnected_pin "UNCONN_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/unconnected_pin.netlist.json -l $IN/m1adj_escape.lef
 
 # 19. sat_pin_escape: pin I_A0 is fully boxed (M1 obstacles on all four sides +
@@ -476,7 +476,7 @@ run_case unconnected_pin "UNCONN_CONC_0.def" \
 #     prove this and report the stranded pin before any net is routed.
 LOGMUST="pin escape SAT (pre-route) : BOXEDPIN_CONC_0 is infeasible|no escape for pin : BOXEDPIN_CONC_0/I_A0/P"
 ALLOW_UNROUTED=1
-run_case sat_pin_escape "" \
+run_case sat_pin_escape "" -v 1 \
   -d $IN/layers.json -p $IN/boxedpin.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/boxedpin_ndr.json
 
@@ -484,7 +484,7 @@ run_case sat_pin_escape "" \
 #      point at all is flagged by the point model too.
 LOGMUST="model=point|no escape for pin : BOXEDPIN_CONC_0/I_A0/P net "
 ALLOW_UNROUTED=1
-run_case sat_pin_escape_point "" \
+run_case sat_pin_escape_point "" -v 1 \
   -d $IN/layers.json -p $IN/boxedpin.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/boxedpin_ndr.json -satpoint
 
@@ -499,7 +499,7 @@ run_case sat_pin_escape_point "" \
 #      verdict. LOGMUST now asserts the SAT check catches this itself.
 LOGMUST="pin escape SAT (pre-route) : BOXEDPIN_CONC_0 is infeasible|no escape for pin : BOXEDPIN_CONC_0/I_A0/P"
 ALLOW_UNROUTED=1
-run_case sat_spacing_gap "" \
+run_case sat_spacing_gap "" -v 1 \
   -d $IN/layers.json -p $IN/sat_spacing_gap.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/sat_spacing_gap_ndr.json
 
@@ -519,7 +519,7 @@ run_case sat_spacing_gap "" \
 #      resolved before the SAT solver even runs).
 LOGMUST="pin escape SAT (pre-route) : SATCLASH_CONC_0 is infeasible (escapes mutually conflict (unsat))"
 ALLOW_UNROUTED=1
-run_case sat_clash "" \
+run_case sat_clash "" -v 1 \
   -d $IN/layers.json -p $IN/sat_clash.netlist.json \
   -l $IN/sat_clash.lef -ndr $IN/sat_clash_ndr.json
 
@@ -533,7 +533,7 @@ run_case sat_clash "" \
 #     confirm the reorder routed the whole module.
 LOGMUST="promoting blocked nets up the routing order"
 NETROUTED="N0|N1|N2|N3|N4"
-run_case reorder "REORDER_CONC_0.def" \
+run_case reorder "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json
 
@@ -607,7 +607,7 @@ run_case bad_ndr_via "TEST_CONC_0.def,BLOCK_B_CONC_0.def" \
 #     Fixture: 6 nets, wall gap [300,440] (criss-cross, capacity < demand).
 LOGMUST="promoting blocked nets up the routing order"
 ALLOW_UNROUTED=1
-run_case reorder_reroute "REORDER_CONC_0.def" \
+run_case reorder_reroute "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
 
@@ -615,7 +615,7 @@ run_case reorder_reroute "REORDER_CONC_0.def" \
 #     The pin-escape SAT then builds a via-DOWN escape candidate (M2->M1), which
 #     M1-only pins never trigger. LOGMUST checks the SAT ran for the M2 module.
 LOGMUST="pin escape SAT (pre-route) : all 2 pins in M2T_CONC_0"
-run_case m2_pin_escape "M2T_CONC_0.def" \
+run_case m2_pin_escape "M2T_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/m2pin.netlist.json -l $IN/m2pin.lef
 
 # 28. ndr_via_detour: NDR forces net A (M1 pins) onto preferred_layers M3/M4, so
@@ -634,20 +634,20 @@ run_case ndr_via_detour "VIADET_CONC_0.def" \
 #     pin on every leaf and module -- a path all other inputs (empty list) skip.
 #     LOGMUST confirms the global net was created.
 LOGMUST="net : VDD num pins"
-run_case global_net "GLOB_CONC_0.def" \
+run_case global_net "GLOB_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/global_net.netlist.json -l $IN/m1adj_escape.lef
 
 # 29a. global_hier: a sub-module uses global VDD but its instance's fa_map omits
 #      it, as ALIGN writes it; the top must still route its VDD to the sub-module.
 LOGMUST="routing : VDD__X_SUB/VDD_port_0__I_T/P_port_0"
-run_case global_hier "GH_CONC_0.def" \
+run_case global_hier "GH_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/global_hier.netlist.json -l $IN/m1adj_escape.lef
 
 # 29a2. -nopattern: every wire goes to A*, none is accepted as an L/Z pattern,
 #       and the pre-route escape check reports its instance size and outcome.
 LOGMUST="pin escape SAT stats (pre-route) : module=GH_CONC_0 model=whole pins="
 LOGNOT="sol found with pattern"
-run_case nopattern "GH_CONC_0.def" \
+run_case nopattern "GH_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/global_hier.netlist.json -l $IN/m1adj_escape.lef -nopattern
 
 # 29b. symmetric_nets: two diagonal nets (INP, INM) placed as mirror images about
@@ -660,13 +660,13 @@ run_case nopattern "GH_CONC_0.def" \
 #      actually steered the search (without it maxdev would be hundreds). The axis
 #      here is auto-detected from the nets' pin geometry (no explicit override).
 LOGMUST="symmetric net : routing INM guided by INP|SYMMETRY module=SYM_CONC_0 pair=INP,INM axis=V:1000 maxdev=0 "
-run_case symmetric_nets "SYM_CONC_0.def" \
+run_case symmetric_nets "SYM_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/symmetric.netlist.json -l $IN/symmetric.lef \
   -ndr $IN/symmetric_ndr.json -guidedsym
 # 29b2. symmetric_nets_exact: by default the pair's pins are mirrored, so INM is drawn as INP's exact mirror, no search
 LOGMUST="SYMMETRY module=SYM_CONC_0 pair=INP,INM axis=V:1000 maxdev=0 meandev=0 mirrored=1 exact"
 LOGNOT="symmetric net : routing INM guided by INP"
-run_case symmetric_nets_exact "SYM_CONC_0.def" \
+run_case symmetric_nets_exact "SYM_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/symmetric.netlist.json -l $IN/symmetric.lef \
   -ndr $IN/symmetric_ndr.json
 
@@ -784,7 +784,7 @@ run_case via_escape_source_blocked "" \
 #     actually used a via, not just its pin shape.
 LOGMUST="retrying A.*with via escape relaxed at source|sol found with via escape relaxed for A"
 NETROUTED="A"
-run_case via_escape_source_relaxed "VESC_CONC_0.def" -relaxvia \
+run_case via_escape_source_relaxed "VESC_CONC_0.def" -v 1 -relaxvia \
   -d $IN/layers.json -p $IN/via_escape.netlist.json \
   -l $IN/via_escape.lef -ndr $IN/via_escape_ndr.json
 
@@ -805,7 +805,7 @@ run_case via_escape_both_blocked "" \
 #     NETROUTED confirms the net actually routed (via at both ends).
 LOGMUST="via escape relaxed at source failed for A.*also relaxing at target|sol found with via escape relaxed for A"
 NETROUTED="A"
-run_case via_escape_both_relaxed "VESC2_CONC_0.def" -relaxvia \
+run_case via_escape_both_relaxed "VESC2_CONC_0.def" -v 1 -relaxvia \
   -d $IN/layers.json -p $IN/via_escape_both.netlist.json \
   -l $IN/via_escape.lef -ndr $IN/via_escape_both_ndr.json
 
@@ -845,7 +845,7 @@ fi
 #     the result -- 0, 4 and 200 all give maxdev=0 -- and the assertion is that
 #     a non-default weight parses and still produces the exact mirror.
 LOGMUST="symmetric net : routing INM guided by INP|SYMMETRY module=SYM_CONC_0 pair=INP,INM axis=V:1000 maxdev=0 "
-run_case deviation_cost "SYM_CONC_0.def" \
+run_case deviation_cost "SYM_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/symmetric.netlist.json -l $IN/symmetric.lef \
   -ndr $IN/symmetric_devcost_ndr.json -guidedsym
 
@@ -878,7 +878,7 @@ fi
 RPDUMP=$(ls "$OUTROOT/via_escape_blocked_diag"/ATTEMPT_*_0_*.lef 2>/dev/null | head -1)
 if [ -n "$RPDUMP" ]; then
   RPDIR="$OUTROOT/replay"; rm -rf "$RPDIR"; mkdir -p "$RPDIR"
-  ( cd "$RPDIR" && "$ROUTER" -d "$IN/layers.json" -replay "../../$RPDUMP" \
+  ( cd "$RPDIR" && "$ROUTER" -v 1 -d "$IN/layers.json" -replay "../../$RPDUMP" \
       -ndr "$IN/via_escape_ndr.json" -o ./ >/dev/null 2>stderr.log )
   rperrs=""
   grep -q "REPLAY RESULT open" "$RPDIR/route.log" 2>/dev/null || rperrs="$rperrs no-open-verdict;"
@@ -921,10 +921,10 @@ run_case maxexp_budget "" -maxexp 1 \
 #     as distinct tracks, so only the one nearest each pin rectangle's centre is
 #     seeded. -escapepitch 0 turns that off; the thinned run must seed strictly
 #     fewer entry points, and both must still route all 30 nets.
-run_case escapepitch_on "ESCB_CONC_0.def" \
+run_case escapepitch_on "ESCB_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/escblock.netlist.json \
   -l $IN/escblock.lef -ndr $IN/escblock_ndr.json
-run_case escapepitch_off "ESCB_CONC_0.def" -escapepitch 0 \
+run_case escapepitch_off "ESCB_CONC_0.def" -v 1 -escapepitch 0 \
   -d $IN/layers.json -p $IN/escblock.netlist.json \
   -l $IN/escblock.lef -ndr $IN/escblock_ndr.json
 log_count_lt escapepitch_thins escapepitch_on escapepitch_off "^num src :" 4
@@ -935,11 +935,11 @@ log_count_lt escapepitch_thins escapepitch_on escapepitch_off "^num src :" 4
 #     routes through the clear end. -keepblockedescapes restores the old
 #     behaviour and the "pruned" line must then be absent.
 LOGMUST="pruned 1 blocked escape point"
-run_case blocked_escape_prune "ESCB_CONC_0.def" \
+run_case blocked_escape_prune "ESCB_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/escblock.netlist.json \
   -l $IN/escblock.lef -ndr $IN/escblock_ndr.json
 LOGNOT="blocked escape point"
-run_case blocked_escape_keep "ESCB_CONC_0.def" -keepblockedescapes \
+run_case blocked_escape_keep "ESCB_CONC_0.def" -v 1 -keepblockedescapes \
   -d $IN/layers.json -p $IN/escblock.netlist.json \
   -l $IN/escblock.lef -ndr $IN/escblock_ndr.json
 
@@ -948,10 +948,10 @@ run_case blocked_escape_keep "ESCB_CONC_0.def" -keepblockedescapes \
 #     other end and the net still routes; the default (0) seeds all of them, so
 #     the marker must be absent.
 LOGMUST="seeding 2 of 4 source pin polygon|seeding 2 of 4 target pin polygon"
-run_case seedpolys_limit "SPLIT_CONC_0.def" -seedpolys 2 -seedpolysalways \
+run_case seedpolys_limit "SPLIT_CONC_0.def" -v 1 -seedpolys 2 -seedpolysalways \
   -d $IN/layers.json -p $IN/splitpin.netlist.json -l $IN/splitpin.lef
 LOGNOT="pin polygon(s) nearest the other end"
-run_case seedpolys_default "SPLIT_CONC_0.def" \
+run_case seedpolys_default "SPLIT_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/splitpin.netlist.json -l $IN/splitpin.lef
 
 # 38. reorder budget: a block whose base route is already expensive cannot afford
@@ -960,12 +960,12 @@ run_case seedpolys_default "SPLIT_CONC_0.def" \
 #     fixture provides. -reorderbudget 0 restores the uncapped behaviour.
 LOGMUST="capping reorder at"
 ALLOW_UNROUTED=1
-run_case reorder_budget "REORDER_CONC_0.def" -reorderbudget 1 \
+run_case reorder_budget "REORDER_CONC_0.def" -v 1 -reorderbudget 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
 LOGNOT="capping reorder at"
 ALLOW_UNROUTED=1
-run_case reorder_uncapped "REORDER_CONC_0.def" -reorderbudget 0 \
+run_case reorder_uncapped "REORDER_CONC_0.def" -v 1 -reorderbudget 0 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
 
@@ -973,7 +973,7 @@ run_case reorder_uncapped "REORDER_CONC_0.def" -reorderbudget 0 \
 #     early rather than running out the allowance.
 LOGMUST="no improvement in"
 ALLOW_UNROUTED=1
-run_case reorder_converged "REORDER_CONC_0.def" \
+run_case reorder_converged "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
 
@@ -984,7 +984,7 @@ run_case reorder_converged "REORDER_CONC_0.def" \
 #     open count still matches the baseline the fixture is expected to leave).
 LOGMUST="identical problem already failed|no target is reachable from any source"
 ALLOW_UNROUTED=1
-run_case search_skips "REORDER_CONC_0.def" \
+run_case search_skips "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
 
@@ -992,7 +992,7 @@ run_case search_skips "REORDER_CONC_0.def" \
 #     target, which the segment sweep proves without letting A* exhaust the grid.
 LOGMUST="no target is reachable from any source"
 ALLOW_UNROUTED=1
-run_case reachability_proof "" \
+run_case reachability_proof "" -v 1 \
   -d $IN/layers.json -p $IN/boxedpin.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/boxedpin_ndr.json
 
@@ -1019,6 +1019,17 @@ run_case verbose_trace "ESCB_CONC_0.def" -v 3 \
   -d $IN/layers.json -p $IN/escblock.netlist.json \
   -l $IN/escblock.lef -ndr $IN/escblock_ndr.json
 same_defs verbose_defs_stable verbose_default verbose_trace "ESCB_CONC_0.def"
+# 42b. level 0 is the results only -- banner, DRC findings, ROUTE_SUMMARY,
+#      WIRELENGTH, RUNTIME: escblock's whole default log is a handful of lines,
+#      against the per-attempt detail -v 1 adds.
+qn=$(wc -l < "$OUTROOT/verbose_default/route.log" 2>/dev/null || echo 999)
+vn=$(wc -l < "$OUTROOT/verbose_net/route.log" 2>/dev/null || echo 0)
+if [ "$qn" -le 15 ] && [ "$qn" -lt "$vn" ]; then
+  echo "PASS verbose_quiet_default"; PASS=$((PASS+1))
+else
+  echo "FAIL verbose_quiet_default :$qn lines at level 0 ($vn at -v 1);"; FAIL=$((FAIL+1))
+  ERRS="${ERRS}verbose_quiet_default:$qn lines;\n"
+fi
 
 # 43. determinism: the node map is hashed rather than ordered now, and the
 #     priority queue is an indexed heap rather than a tree, so neither sorted
@@ -1034,7 +1045,7 @@ same_defs determinism_stable determinism_a determinism_b "NET30_CONC_0.def"
 #     escape; -satfirst routes those nets before the rest. boxedpin's pin is one.
 LOGMUST="1 net(s) with a pin the escape check could not clear, routing them first"
 ALLOW_UNROUTED=1
-run_case satfirst_order "" -satfirst \
+run_case satfirst_order "" -v 1 -satfirst \
   -d $IN/layers.json -p $IN/boxedpin.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/boxedpin_ndr.json
 
@@ -1044,12 +1055,12 @@ run_case satfirst_order "" -satfirst \
 #     retires anything, so the marker must be absent.
 LOGMUST="routed nothing in 1 attempt(s); not retrying it"
 ALLOW_UNROUTED=1
-run_case hopeless_retire "" -hopeless 1 \
+run_case hopeless_retire "" -v 1 -hopeless 1 \
   -d $IN/layers.json -p $IN/boxedpin.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/boxedpin_ndr.json
 LOGNOT="not retrying it"
 ALLOW_UNROUTED=1
-run_case hopeless_never "" -hopeless 0 \
+run_case hopeless_never "" -v 1 -hopeless 0 \
   -d $IN/layers.json -p $IN/boxedpin.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/boxedpin_ndr.json
 
@@ -1058,7 +1069,7 @@ run_case hopeless_never "" -hopeless 0 \
 #     escape, so none is flagged and none may be retired however low N is.
 LOGNOT="not retrying it"
 ALLOW_UNROUTED=1
-run_case hopeless_needs_sat "REORDER_CONC_0.def" -hopeless 1 \
+run_case hopeless_needs_sat "REORDER_CONC_0.def" -v 1 -hopeless 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
 
@@ -1068,7 +1079,7 @@ run_case hopeless_needs_sat "REORDER_CONC_0.def" -hopeless 1 \
 #     bloats over the pin without touching it, so the rule must NOT fire there:
 #     this is the guard against it firing on merely-near shapes.
 LOGNOT="ABUT "
-run_case abut_not_near "ESCB_CONC_0.def" -abutescape \
+run_case abut_not_near "ESCB_CONC_0.def" -v 1 -abutescape \
   -d $IN/layers.json -p $IN/escblock.netlist.json \
   -l $IN/escblock.lef -ndr $IN/escblock_ndr.json
 # and with the flag off nothing changes for anyone
@@ -1083,13 +1094,13 @@ same_defs abut_no_effect_when_clear abut_off abut_not_near "ESCB_CONC_0.def"
 #     and the result must match the same design without that copy. A clean
 #     design must not report a drop at all.
 LOGNOT="covered by a pin shape"
-run_case pindup_clean "ESCB_CONC_0.def" \
+run_case pindup_clean "ESCB_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/escblock.netlist.json -l $IN/escblock.lef
 LOGMUST="dropped 2 obstacle(s) covered by a pin shape"
-run_case pindup_exact "ESCB_CONC_0.def" \
+run_case pindup_exact "ESCB_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/escblock.netlist.json -l $IN/pindupobs.lef
 LOGMUST="dropped 2 obstacle(s) covered by a pin shape"
-run_case pindup_inside "ESCB_CONC_0.def" \
+run_case pindup_inside "ESCB_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/escblock.netlist.json -l $IN/pininobs.lef
 same_defs pindup_exact_as_clean pindup_clean pindup_exact "ESCB_CONC_0.def"
 same_defs pindup_inside_as_clean pindup_clean pindup_inside "ESCB_CONC_0.def"
@@ -1121,7 +1132,7 @@ run_case via_rotate_off "" -replay $IN/viarotate_tap.lef -d $IN/layers_align_sky
 #      an obstacle; open after the corner-escape pass, routed by the -padhalo re-route of that hierarchy.
 #      -viacost 0: the layer-file via cost the case was built on; priced by resistance, one net stays boxed in.
 LOGMUST="re-routing with via-pad halo grid lines"
-run_case halo_fallback "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/halofallback.netlist.json \
+run_case halo_fallback "STRONG_ARM_LATCH_0.def" -v 1 -d $IN/layers_sky130_bench.json -p $IN/halofallback.netlist.json \
   -l $IN/halofallback.lef -ndr $IN/halofallback_ndr.json -uu 1000 -reorder 30 -viacost 0
 LOGMUST="unrouted=2"
 ALLOW_UNROUTED=1
@@ -1174,7 +1185,7 @@ sol_cuts offcentre_target_cuts offcentre_target 4
 LOGMUST="num src : 350 tgt : 114"
 ALLOW_UNROUTED=1
 EXPECT_EXIT=1
-run_case reverse_pass_escapes "" -replay $IN/magical/ptail_offcentre.lef -d $IN/magical/layers.json \
+run_case reverse_pass_escapes "" -v 1 -replay $IN/magical/ptail_offcentre.lef -d $IN/magical/layers.json \
   -ndr $IN/magical/ota2_ndr.json -uu 1000 -viacost 10 -nopattern -maxexp 200
 
 # 55d3. symmetry_layer: in ota2 on MAGICAL's placement, net0131 follows net0133's mirror in the plane but, with
@@ -1188,7 +1199,7 @@ run_case symmetry_layer "" -d $IN/magical/layers.json -p $IN/magical/ota2/placem
 #        each, so every second net is drawn as the exact mirror of the first
 LOGMUST="pair=net0133,net0131 .*mirrored=1 exact|pair=VOP,VOM .*mirrored=1 exact|ROUTE_SUMMARY .* unrouted=0"
 LOGNOT="guided by"
-run_case symmetry_exact "" -d $IN/magical/layers.json -p $IN/magical/ota2/placement.json -l $IN/magical/ota2/cell.lef \
+run_case symmetry_exact "" -v 1 -d $IN/magical/layers.json -p $IN/magical/ota2/placement.json -l $IN/magical/ota2/cell.lef \
   -ndr $IN/magical/ota2_ndr.json -uu 1000 -reorder 30
 
 # 55d4. symmetry_planar_fallback: the harness strong_arm_latch, under the guide (-guidedsym: its pair crosses the
@@ -1197,20 +1208,20 @@ run_case symmetry_exact "" -d $IN/magical/layers.json -p $IN/magical/ota2/placem
 #       hierarchies with symmetric pairs that are still open), every net routes.
 LOGMUST="re-routing them with the symmetry guide on planar distance only|ROUTE_SUMMARY module=STRONG_ARM_LATCH_0 nets=8 unrouted=0"
 LOGNOT="corner pin escape left"
-run_case symmetry_planar_fallback "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
+run_case symmetry_planar_fallback "STRONG_ARM_LATCH_0.def" -v 1 -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
   -l $IN/sym_latch/combined.lef -ndr $IN/sym_latch/route_ndr.json -uu 1000 -reorder 30 -guidedsym
 
 # 55d5. symmetry_crossover: the same latch by default. OUTP and OUTN cross the axis with mirrored pins, so OUTN is
 #       OUTP's mirror clipped clear of OUTP, the pieces bridged by its own search: most of it lies on the mirror.
 LOGMUST="crossover mirror : OUTN from OUTP|pair=OUTP,OUTN .*mirrored=0\.[89].* crossover|ROUTE_SUMMARY module=STRONG_ARM_LATCH_0 nets=8 unrouted=0"
-run_case symmetry_crossover "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
+run_case symmetry_crossover "STRONG_ARM_LATCH_0.def" -v 1 -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
   -l $IN/sym_latch/combined.lef -ndr $IN/sym_latch/route_ndr.json -uu 1000 -reorder 30
 
 # 55d6. symmetry_crossover_cut: MAGICAL's comparator on its default layers (met5 top, one direction per layer).
 #       CROSSP and CROSSN cross the axis; a mirrored CROSSN cut once stayed on CROSSP's met1 after the metal around
 #       it was clipped away, a short no same-layer check sees. check_shorts.py must find nothing.
 LOGMUST="crossover mirror : CROSSN from CROSSP|ROUTE_SUMMARY module=COMPARATOR_0 nets=12 unrouted=0"
-run_case symmetry_crossover_cut "" -d $IN/magical/layers_m5hv.json -p $IN/magical/comp/placement.json \
+run_case symmetry_crossover_cut "" -v 1 -d $IN/magical/layers_m5hv.json -p $IN/magical/comp/placement.json \
   -l $IN/magical/comp/cell.lef -ndr $IN/magical/comp/ndr.json -uu 1000 -reorder 30
 shorts_clean symmetry_crossover_cut_shorts symmetry_crossover_cut magical/comp/cell.lef magical/layers_m5hv.json
 
@@ -1219,8 +1230,9 @@ shorts_clean symmetry_crossover_cut_shorts symmetry_crossover_cut magical/comp/c
 #      boundary escapes left along their edge, leung_dfcfc2 a cut touching the tree's, hoilee_affc a pin pair
 #      walled off inside a strip window (open until the window widens). check_samenet.py must find nothing.
 for d in ota1 ota3 leung_nmcnr leung_dfcfc2 hoilee_affc; do
-  [ $d = hoilee_affc ] && LOGMUST="search window widened to a square"
-  run_case samenet_$d "" -d $IN/magical/layers.json -p $IN/magical/$d/placement.json -l $IN/magical/$d/cell.lef \
+  vflag=""   # the widening is per-wire detail: -v 1
+  [ $d = hoilee_affc ] && { LOGMUST="search window widened to a square"; vflag="-v 1"; }
+  run_case samenet_$d "" $vflag -d $IN/magical/layers.json -p $IN/magical/$d/placement.json -l $IN/magical/$d/cell.lef \
     -ndr $IN/magical/$d/ndr.json -uu 1000 -reorder 30 -viacost 10
   samenet_clean samenet_${d}_drc samenet_$d magical/$d/cell.lef magical/layers.json
 done
@@ -1292,10 +1304,10 @@ fi
 #      64 units), so V's solution costs exactly 0.5 x 2 x 50 (M1 rate) x 64 = 3200 more than with no avoid:
 #      the penalty is integrated along the edge, whose two endpoints both lie outside the zone. V also routes after
 #      A, and every zone boundary inside V's search box is a grid line.
-run_case coupling_off "COUPLE_CONC_0.def" \
+run_case coupling_off "COUPLE_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/coupling.netlist.json -l $IN/coupling.lef -ndr $IN/coupling_off_ndr.json
 LOGMUST="COUPLING net V : avoid A"
-run_case coupling_on "COUPLE_CONC_0.def" \
+run_case coupling_on "COUPLE_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/coupling.netlist.json -l $IN/coupling.lef -ndr $IN/coupling_on_ndr.json
 coupling_checks() {
   local off="$OUTROOT/coupling_off/route.log" on="$OUTROOT/coupling_on/route.log" errs="" coff con
