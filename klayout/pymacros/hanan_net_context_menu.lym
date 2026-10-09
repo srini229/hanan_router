@@ -76,16 +76,28 @@ def _net_actions():
         return None
 
 
+def _warn(title, text):
+    """A warning box, its text also on stdout as "nets: " lines (the Arjita
+    launcher's KLayout tab shows them).  Printing never raises."""
+    try:
+        for line in str(text).splitlines():
+            if line.strip():
+                print(f"nets: {line}", flush=True)
+    except Exception:
+        pass
+    pya.MessageBox.warning(title, text, pya.MessageBox.Ok)
+
+
 def _run(action):
     router_bin = _router()
     na = _net_actions()
     if na is None:
-        pya.MessageBox.warning("Nets", "klayout_net_actions.py not found: set $HANAN_ROUTER_DIR "
-                               "to the hanan_router checkout.", pya.MessageBox.Ok)
+        _warn("Nets", "klayout_net_actions.py not found: set $HANAN_ROUTER_DIR "
+                               "to the hanan_router checkout.")
         return
     if not os.path.isfile(LAYERS_JSON):
-        pya.MessageBox.warning("Nets", f"layers.json not found at {LAYERS_JSON} -- set "
-                               "$HANAN_LAYERS_JSON.", pya.MessageBox.Ok)
+        _warn("Nets", f"layers.json not found at {LAYERS_JSON} -- set "
+                               "$HANAN_LAYERS_JSON.")
         return
     view = pya.LayoutView.current()
     cv = view.active_cellview() if view is not None else None

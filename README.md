@@ -198,6 +198,15 @@ or `HANAN_VERBOSE=<N>` selects it.
 The level changes only what is written; the routed result is identical at every
 level.
 
+Inside KLayout (the `klayout/pymacros/hanan_*.lym` macros, through
+`bin/klayout_autocomplete.py`'s `run_router`), the router's `route.log`,
+`err.log` and its own stdout/stderr are echoed to KLayout's stdout while it
+runs, one `hanan_router: <line>` each (the log file is written in blocks, so
+lines arrive in bursts on a long run). The macros then print one
+`route: <net>: ...` line per net, the summary and the text of every dialog
+(`pwr-grid: `, `lvs: `, `nets: ` for the power grid, LVS and Nets-panel
+macros). Started from the Arjita launcher, all of it shows in its KLayout tab.
+
 ## Parallel routing
 
 With `-threads N` (`N > 1`) the router routes nets concurrently. Routing order

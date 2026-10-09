@@ -49,6 +49,23 @@ def _find_bindir():
     return None
 
 
+def _say(text):
+    """`text` on stdout as "lvs: " lines (non-blank ones), flushed -- the
+    Arjita launcher's KLayout tab shows them.  Never raises."""
+    try:
+        for line in str(text).splitlines():
+            if line.strip():
+                print(f"lvs: {line}", flush=True)
+    except Exception:
+        pass
+
+
+def _box(kind, text):
+    """MessageBox.<kind> (warning, critical, info), its text also on stdout."""
+    _say(text)
+    getattr(pya.MessageBox, kind)("Run Magic LVS (placement)", text, pya.MessageBox.Ok)
+
+
 bindir = _find_bindir()
 if bindir and bindir not in sys.path:
     sys.path.append(bindir)
@@ -56,16 +73,15 @@ try:
     import klayout_autocomplete as ka
     importlib.reload(ka)
 except ImportError:
-    pya.MessageBox.critical("Run Magic LVS (placement)",
-                            "klayout_autocomplete.py not found: expected in $HANAN_ROUTER_DIR/bin "
-                            "or next to the hanan_router binary.", pya.MessageBox.Ok)
+    _box("critical", "klayout_autocomplete.py not found: expected in $HANAN_ROUTER_DIR/bin "
+                            "or next to the hanan_router binary.")
     sys.exit(0)
 
 LVS_SCRIPT = os.environ.get("MAGIC_LVS_SCRIPT", "/cad/share/pdk/scripts/run_magic_lvs.sh")
 mw = pya.Application.instance().main_window()
 view = mw.current_view()
 if view is None or view.active_cellview().layout() is None:
-    pya.MessageBox.warning("Run Magic LVS (placement)", "No layout is open.", pya.MessageBox.Ok)
+    _box("warning", "No layout is open.")
     sys.exit(0)
 cv = view.active_cellview()
 layout = cv.layout()
@@ -91,15 +107,15 @@ try:
     subprocess.run(["rm", "-f", "comp.out"], cwd=work)
     proc = subprocess.run([LVS_SCRIPT, gds, netlist, top], cwd=work, capture_output=True, text=True)
 except OSError as exc:
-    pya.MessageBox.critical("Run Magic LVS (placement)", f"{LVS_SCRIPT}: {exc}", pya.MessageBox.Ok)
+    _box("critical", f"{LVS_SCRIPT}: {exc}")
     sys.exit(0)
 comp = os.path.join(work, "comp.out")
 text = open(comp).read() if os.path.isfile(comp) else (proc.stdout + proc.stderr)[-4000:]
 files = f"Layout (as in KLayout): {gds}\nNetlist: {netlist}\nReport: {comp}"
 if ka.lvs_matched(text):
-    pya.MessageBox.info("Run Magic LVS (placement)", f"Circuits match uniquely.\n\n{files}", pya.MessageBox.Ok)
+    _box("info", f"Circuits match uniquely.\n\n{files}")
 else:
     why = "\n".join(ka.lvs_failure_lines(text)) or text[-1500:]
-    pya.MessageBox.warning("Run Magic LVS (placement)", f"LVS FAILED\n\n{why}\n\n{files}", pya.MessageBox.Ok)
+    _box("warning", f"LVS FAILED\n\n{why}\n\n{files}")
  ]]></text>
 </klayout-macro>

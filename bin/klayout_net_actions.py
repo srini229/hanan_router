@@ -182,14 +182,21 @@ def gui_run(action, nets, router_bin, layers_json, title="Nets"):
     elif action == "route" and router_bin is None:
         problem = "hanan_router not found: put it on $PATH or set $HANAN_ROUTER_DIR."
     if problem:
+        ka.say(problem)                       # every message also on stdout (the launcher's KLayout tab)
         pya.MessageBox.warning(title, problem, pya.MessageBox.Ok)
         return None
+    if action == "route":
+        ka.say(f"routing {', '.join(nets)}")
     view.transaction(("route " if action == "route" else "delete routing of ") + ", ".join(nets))
     try:
         result, text, ok = run_action(cv.layout(), cv.cell, action, nets, router_bin, layers_json,
                                       getattr(app, "_sfp_placement_json", None))
     finally:
         view.commit()
+    if action == "route" and result:
+        for line in ka.result_lines(result):
+            ka.say(line)
+    ka.say(text)
     if ok:
         app.main_window().message(text, 8000)
     else:

@@ -96,6 +96,22 @@ LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
     "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
 
 
+def _say(text):
+    """`text` on stdout as "pwr-grid: " lines (non-blank ones), flushed -- the
+    Arjita launcher's KLayout tab shows them.  Never raises."""
+    try:
+        for line in str(text).splitlines():
+            if line.strip():
+                print(f"pwr-grid: {line}", flush=True)
+    except Exception:
+        pass
+
+
+def _warn(text):
+    _say(text)
+    pya.MessageBox.warning("Generate Power Grid", text, pya.MessageBox.Ok)
+
+
 class PwrGridDialog(QDialog):
     """Confirms the net list and lets the strap stride/widen/layer range be
     set before a run that adds metal across the whole block -- same
@@ -166,49 +182,43 @@ class PwrGridDialog(QDialog):
 mw = pya.Application.instance().main_window()
 view = pya.LayoutView.current()
 if view is None:
-    pya.MessageBox.warning("Generate Power Grid", "No layout is open.", pya.MessageBox.Ok)
+    _warn("No layout is open.")
     sys.exit(0)
 
 cv = view.active_cellview()
 if cv is None or not cv.is_valid():
-    pya.MessageBox.warning("Generate Power Grid", "No active cell view.", pya.MessageBox.Ok)
+    _warn("No active cell view.")
     sys.exit(0)
 
 if not pya.Application.instance().is_editable():
-    pya.MessageBox.warning("Generate Power Grid",
-        "This layout is open in viewer (read-only) mode, so nothing can be "
+    _warn("This layout is open in viewer (read-only) mode, so nothing can be "
         "painted back into it.\n\nSwitch to editor mode (the button at the "
-        "left of the toolbar, or restart klayout with -e) and try again.",
-        pya.MessageBox.Ok)
+        "left of the toolbar, or restart klayout with -e) and try again.")
     sys.exit(0)
 
 if gpg is None:
-    pya.MessageBox.warning("Generate Power Grid",
-        "gen_pwr_grid.py not found: put hanan_router on $PATH, or set "
+    _warn("gen_pwr_grid.py not found: put hanan_router on $PATH, or set "
         "$HANAN_ROUTER_DIR to the directory that contains it (the repo "
         "root, or an install dir), in the environment KLayout is launched "
-        "from.", pya.MessageBox.Ok)
+        "from.")
     sys.exit(0)
 if not os.path.isfile(LAYERS_JSON):
-    pya.MessageBox.warning("Generate Power Grid",
-        f"layers.json not found at {LAYERS_JSON} -- set $HANAN_LAYERS_JSON "
-        "to the one for this design's technology.", pya.MessageBox.Ok)
+    _warn(f"layers.json not found at {LAYERS_JSON} -- set $HANAN_LAYERS_JSON "
+        "to the one for this design's technology.")
     sys.exit(0)
 
 placement_json = getattr(pya.Application.instance(), "_sfp_placement_json", None)
 if not placement_json or not os.path.isfile(placement_json):
-    pya.MessageBox.warning("Generate Power Grid",
-        "No placement sidecar found for this session (expected to be set "
+    _warn("No placement sidecar found for this session (expected to be set "
         "by sfp_build_pcells.py when this schematic was placed). Save the "
-        "schematic in xschem at least once first.", pya.MessageBox.Ok)
+        "schematic in xschem at least once first.")
     sys.exit(0)
 
 data = json.loads(open(placement_json).read())
 nets = data.get("pwr_grid_nets", [])
 if not nets:
-    pya.MessageBox.warning("Generate Power Grid",
-        "No net is marked with pwr_grid=1 on its net label in xschem -- "
-        "nothing to build a grid for.", pya.MessageBox.Ok)
+    _warn("No net is marked with pwr_grid=1 on its net label in xschem -- "
+        "nothing to build a grid for.")
     sys.exit(0)
 
 js = json.loads(open(LAYERS_JSON).read())
@@ -255,9 +265,8 @@ bbox = (bb.left, bb.bottom, bb.right, bb.top)
 try:
     gl = gpg.grid_layers(js, layers_table, dialog.bottom(), dialog.top())
 except SystemExit:
-    pya.MessageBox.warning("Generate Power Grid",
-        f"'{dialog.bottom()}'..'{dialog.top()}' is not a range of routable "
-        f"metals. Use names from: {', '.join(routable)}.", pya.MessageBox.Ok)
+    _warn(f"'{dialog.bottom()}'..'{dialog.top()}' is not a range of routable "
+        f"metals. Use names from: {', '.join(routable)}.")
     sys.exit(0)
 
 strides = dialog.strides()
@@ -301,11 +310,9 @@ stranded = gpg.single_mesh(pins, cuts, layers_table)
 
 total = sum(len(v) for v in pins.values())
 if not total:
-    pya.MessageBox.warning("Generate Power Grid",
-        f"No straps left for {', '.join(nets)} on {', '.join(gl)}: either none "
+    _warn(f"No straps left for {', '.join(nets)} on {', '.join(gl)}: either none "
         "fit this block's extent at this stride, or every one collides with "
-        "metal already on those layers (a grid generated earlier?).",
-        pya.MessageBox.Ok)
+        "metal already on those layers (a grid generated earlier?).")
     sys.exit(0)
 
 total_cuts = sum(len(v) for v in cuts.values())
@@ -314,10 +321,9 @@ if len(gl) > 1 and total_cuts == 0:
     # via-enclosure margin came out too small for an actual via cut, so the
     # grid's layers would float unconnected to each other (see
     # DEFAULT_WIDEN for the numbers that trip this).
-    pya.MessageBox.warning("Generate Power Grid",
-        f"No stitch vias fit at any {'/'.join(gl)} crossing -- the straps "
+    _warn(f"No stitch vias fit at any {'/'.join(gl)} crossing -- the straps "
         "would NOT be connected to each other, so nothing was drawn. "
-        "Increase 'Widen' and try again.", pya.MessageBox.Ok)
+        "Increase 'Widen' and try again.")
     sys.exit(0)
 
 gds_layer_of, label_layer_of, netlabel_layer_of = {}, {}, {}
@@ -374,6 +380,7 @@ summary = (f"grid layers {', '.join(gl)}: " +
            f", {total_cuts} stitch via(s) at layer crossings")
 if trimmed or dropped or stranded:
     summary += f" ({trimmed} cut around existing metal, {dropped} dropped, {stranded} stranded removed)"
+_say(summary)
 mw.message(f"sfp: power grid -- {summary}", 8000)
 
  ]]></text>

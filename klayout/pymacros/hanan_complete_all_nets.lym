@@ -96,6 +96,28 @@ LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
     "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
 
 
+def _say(text):
+    """`text` on stdout as "route: " lines -- the Arjita launcher's KLayout tab
+    shows them (ka.say; a plain print when the module is missing)."""
+    if ka is not None:
+        ka.say(text)
+        return
+    try:
+        print(f"route: {text}", flush=True)
+    except Exception:
+        pass
+
+
+def _warn(text):
+    _say(text)
+    pya.MessageBox.warning("Route All Nets", text, pya.MessageBox.Ok)
+
+
+def _status(text, ms):
+    _say(text)
+    pya.Application.instance().main_window().message(text, ms)
+
+
 class RouteAllDialog(QDialog):
     """Confirms the net count and lets the corridor pitch be set before a
     run that could touch the whole design -- same QDialog/QDialogButtonBox
@@ -161,51 +183,41 @@ class RouteAllDialog(QDialog):
 mw = pya.Application.instance().main_window()
 view = pya.LayoutView.current()
 if view is None:
-    pya.MessageBox.warning("Route All Nets", "No layout is open.", pya.MessageBox.Ok)
+    _warn("No layout is open.")
     sys.exit(0)
 
 cv = view.active_cellview()
 if cv is None or not cv.is_valid():
-    pya.MessageBox.warning("Route All Nets", "No active cell view.", pya.MessageBox.Ok)
+    _warn("No active cell view.")
     sys.exit(0)
 
 if not pya.Application.instance().is_editable():
-    pya.MessageBox.warning("Route All Nets",
-        "This layout is open in viewer (read-only) mode, so nothing can be "
+    _warn("This layout is open in viewer (read-only) mode, so nothing can be "
         "painted back into it.\n\nSwitch to editor mode (the button at the "
-        "left of the toolbar, or restart klayout with -e) and try again.",
-        pya.MessageBox.Ok)
+        "left of the toolbar, or restart klayout with -e) and try again.")
     sys.exit(0)
 
 layout = cv.layout()
 cell = cv.cell
 
 if router_bin is None:
-    pya.MessageBox.warning("Route All Nets",
-        "hanan_router not found: put it on $PATH, or set $HANAN_ROUTER_DIR to "
+    _warn("hanan_router not found: put it on $PATH, or set $HANAN_ROUTER_DIR to "
         "the directory that contains it (the repo root, or an install dir), "
-        "in the environment KLayout is launched from.",
-        pya.MessageBox.Ok)
+        "in the environment KLayout is launched from.")
     sys.exit(0)
 if ka is None:
-    pya.MessageBox.warning("Route All Nets",
-        "klayout_autocomplete.py not found: expected in $HANAN_ROUTER_DIR/bin, "
-        f"or next to the router binary ({os.path.dirname(router_bin)}[/bin]).",
-        pya.MessageBox.Ok)
+    _warn("klayout_autocomplete.py not found: expected in $HANAN_ROUTER_DIR/bin, "
+        f"or next to the router binary ({os.path.dirname(router_bin)}[/bin]).")
     sys.exit(0)
 if not os.path.isfile(LAYERS_JSON):
-    pya.MessageBox.warning("Route All Nets",
-        f"layers.json not found at {LAYERS_JSON} -- set $HANAN_LAYERS_JSON to the "
-        "one for this design's technology.",
-        pya.MessageBox.Ok)
+    _warn(f"layers.json not found at {LAYERS_JSON} -- set $HANAN_LAYERS_JSON to the "
+        "one for this design's technology.")
     sys.exit(0)
 
 metals, labels, vias, _draw, _widths = ka.load_layers(LAYERS_JSON)
 net_names = ka.all_net_names(layout, cell, labels)
 if not net_names:
-    pya.MessageBox.warning("Route All Nets",
-        "No net-name labels found anywhere in this hierarchy.",
-        pya.MessageBox.Ok)
+    _warn("No net-name labels found anywhere in this hierarchy.")
     sys.exit(0)
 
 # quick pre-count for the dialog, without painting anything yet
@@ -217,7 +229,7 @@ for n in net_names:
 n_paths = len(ka.read_all_waypoint_paths(layout, cell))
 
 if n_broken == 0:
-    mw.message(f"All {len(net_names)} net(s) are already one connected piece -- nothing to do.", 5000)
+    _status(f"All {len(net_names)} net(s) are already one connected piece -- nothing to do.", 5000)
     sys.exit(0)
 
 dialog = RouteAllDialog(mw, n_broken, len(net_names), n_paths)
@@ -226,6 +238,7 @@ if not dialog.exec_():
 corridor_pitch = dialog.corridor_pitch()
 corridor_guide_weight = dialog.corridor_guide_weight()
 
+_say(f"routing {n_broken} broken net(s) of {len(net_names)} in one hanan_router pass")
 view.transaction("route all nets")
 try:
     with tempfile.TemporaryDirectory() as work_dir:
@@ -256,10 +269,12 @@ if still_broken:
 if failed:
     summary += f"\n{len(failed)} net(s) failed to route: {', '.join(failed)}."
 
+for line in ka.result_lines(results):
+    _say(line)
 if still_broken or failed:
-    pya.MessageBox.warning("Route All Nets", summary, pya.MessageBox.Ok)
+    _warn(summary)
 else:
-    mw.message(summary, 8000)
+    _status(summary, 8000)
 
 # Keep the docked Nets panel (if open) in step with what was just routed.
 _dock = getattr(pya.Application.instance(), "_arjita_net_dock", None)

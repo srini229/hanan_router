@@ -205,6 +205,18 @@ class NetPanel(QWidget):
         na.gui_run("delete", self.selected(), ROUTER_BIN, LAYERS_JSON)
 
 
+def _warn(title, text):
+    """A warning box, its text also on stdout as "nets: " lines (the Arjita
+    launcher's KLayout tab shows them).  Printing never raises."""
+    try:
+        for line in str(text).splitlines():
+            if line.strip():
+                print(f"nets: {line}", flush=True)
+    except Exception:
+        pass
+    pya.MessageBox.warning(title, text, pya.MessageBox.Ok)
+
+
 def _on_view_changed():
     app = pya.Application.instance()
     dock = getattr(app, "_arjita_net_dock", None)
@@ -214,11 +226,11 @@ def _on_view_changed():
 
 mw = pya.Application.instance().main_window()
 if ka is None:
-    pya.MessageBox.warning(TITLE, "klayout_autocomplete.py not found: set $HANAN_ROUTER_DIR "
-                           "to the hanan_router checkout.", pya.MessageBox.Ok)
+    _warn(TITLE, "klayout_autocomplete.py not found: set $HANAN_ROUTER_DIR "
+                           "to the hanan_router checkout.")
 elif not os.path.isfile(LAYERS_JSON):
-    pya.MessageBox.warning(TITLE, f"layers.json not found at {LAYERS_JSON} -- set "
-                           "$HANAN_LAYERS_JSON.", pya.MessageBox.Ok)
+    _warn(TITLE, f"layers.json not found at {LAYERS_JSON} -- set "
+                           "$HANAN_LAYERS_JSON.")
 else:
     app = pya.Application.instance()
     dock = getattr(app, "_arjita_net_dock", None)

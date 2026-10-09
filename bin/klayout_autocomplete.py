@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Complete broken nets in a KLayout layout with hanan_router (headless klayout.db, or pya inside KLayout)."""
 import argparse
+import contextlib
 import json
 import os
 import re
+import selectors
 import subprocess
 import sys
 import tempfile
@@ -441,9 +443,66 @@ def build_router_inputs_multi(work_dir, nets, obstacles_by_layer, layout_dbu,
     return placement_path, ndr_path, lef_path
 
 
+def say(msg, prefix="route"):
+    """Each non-blank line of `msg` on stdout as "<prefix>: <line>", flushed:
+    the Arjita launcher's KLayout tab shows KLayout's stdout live.  Never
+    raises -- a closed or broken stdout must not stop a route."""
+    try:
+        for line in str(msg).splitlines():
+            if line.strip():
+                print(f"{prefix}: {line}", flush=True)
+    except Exception:  # noqa: BLE001 -- BrokenPipe, a closed file (ValueError), ...
+        pass
+
+
+def _say_router(line):
+    say(line, "hanan_router")
+
+
+class _Lines:
+    """Complete text lines out of a byte stream fed in pieces."""
+
+    def __init__(self):
+        self.part = b""
+
+    def feed(self, data):
+        *lines, self.part = (self.part + data).split(b"\n")
+        return [l.rstrip(b"\r").decode("utf-8", "replace") for l in lines]
+
+    def rest(self):
+        part, self.part = self.part, b""
+        return [part.rstrip(b"\r").decode("utf-8", "replace")] if part else []
+
+
+class _Tail(_Lines):
+    """New lines of a log file the router writes (it need not exist yet)."""
+
+    def __init__(self, path):
+        super().__init__()
+        self.path, self.pos = path, 0
+
+    def read(self, final=False):
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                if f.tell() < self.pos:            # truncated (re-opened): from the top
+                    self.pos, self.part = 0, b""
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            data = b""
+        self.pos += len(data)
+        return self.feed(data) + (self.rest() if final else [])
+
+
 def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
-               work_dir, uu, net_name, rsmt=True):
-    """Run hanan_router on the inputs in `work`; return the routed DEF path."""
+               work_dir, uu, net_name, rsmt=True, echo=None):
+    """Run hanan_router on the inputs in `work`; return (exit code, log, routed
+    DEF path, debug LEF path).  The router writes its log to route.log and
+    err.log in `work_dir` (and a little to its stdout/stderr): every line of
+    the three is passed to `echo` as it comes (default: printed as
+    "hanan_router: <line>", for the launcher's KLayout tab) and the log is
+    all of them, in that order."""
     out_dir = os.path.join(work_dir, "route_out")
     os.makedirs(out_dir, exist_ok=True)
     cmd = [router_bin, "-d", layers_json, "-p", placement_path,
@@ -451,10 +510,83 @@ def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
     if rsmt:
         cmd.append("-rsmt")
     env = dict(os.environ, HANAN_DEBUG_NET=net_name)
-    p = subprocess.run(cmd, capture_output=True, text=True, cwd=work_dir, env=env)
+    echo = echo or _say_router
+    tails = [_Tail(os.path.join(work_dir, name)) for name in ("route.log", "err.log")]
+    for t in tails:                                # an earlier run's log is not this one's
+        try:
+            os.remove(t.path)
+        except OSError:
+            pass
+    log = []
+
+    def emit(lines):
+        for line in lines:
+            log.append(line + "\n")
+            try:
+                echo(line)
+            except Exception:  # noqa: BLE001 -- echoing never fails the route
+                pass
+
+    pipe = _Lines()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, cwd=work_dir, env=env)
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout, selectors.EVENT_READ)
+            pipe_open = True
+            while pipe_open or p.poll() is None:
+                if pipe_open:
+                    if sel.select(timeout=0.2):
+                        data = os.read(p.stdout.fileno(), 65536)
+                        if data:
+                            emit(pipe.feed(data))
+                        else:
+                            sel.unregister(p.stdout)
+                            pipe_open = False
+                else:
+                    try:
+                        p.wait(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                for t in tails:
+                    emit(t.read())
+        p.wait()
+        emit(pipe.rest())
+        for t in tails:
+            emit(t.read(final=True))
+    finally:
+        if p.poll() is None:                       # interrupted: never leave the router running
+            p.kill()
+            p.wait()
+        p.stdout.close()
     routed_def = os.path.join(out_dir, "TOP_CONC_0.def")
     debug_lef = os.path.join(work_dir, f"net_TOP_CONC_0_{net_name}.lef")
-    return p.returncode, p.stdout + p.stderr, routed_def, debug_lef
+    return p.returncode, "".join(log), routed_def, debug_lef
+
+
+def result_line(net, r):
+    """One line for a net's routing result."""
+    st = r.get("status")
+    if st == "completed":
+        return (f"{net}: completed ({r.get('islands_before', '?')} pieces -> 1, "
+                f"{r.get('shapes_inserted', 0)} shape(s) added)")
+    if st == "still_broken":
+        return (f"{net}: still broken ({r.get('islands_before', '?')} pieces -> "
+                f"{r.get('islands_after', '?')}, {r.get('shapes_inserted', 0)} shape(s) added)")
+    if st == "route_failed":                       # its log was streamed live
+        return f"{net} failed (see hanan_router lines above)"
+    if st == "already_connected":
+        return f"{net}: already connected"
+    if st == "not_found":
+        return f"{net}: not found (no net-name label)"
+    return f"{net}: {st}"
+
+
+def result_lines(results):
+    """result_line for every net in a complete_net(s)_on_layout result (its
+    "layout" and "log" entries are not nets)."""
+    return [result_line(net, r) for net, r in results.items()
+            if isinstance(r, dict) and "status" in r]
 
 
 def def_net_rects(def_path, net_name):
@@ -1427,7 +1559,8 @@ def main():
                           f"each obstacle metal's own layer at datatype {OBSTACLE_DATATYPE} (on by default)")
     a = ap.parse_args()
 
-    with tempfile.TemporaryDirectory() as work_dir:
+    # the router's live log lines go to stderr: stdout stays the JSON result
+    with tempfile.TemporaryDirectory() as work_dir, contextlib.redirect_stdout(sys.stderr):
         result = complete_net(a.gds, a.layers, a.net, a.router, work_dir,
                                top_cell=a.top_cell, uu=a.uu, margin_um=a.margin,
                                rsmt=not a.no_rsmt, show_corridor=not a.no_corridor,
