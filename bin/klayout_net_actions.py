@@ -93,11 +93,12 @@ def delete_routing(layout, cell, nets):
     return {net: ka.rip_up_net(layout, cell, net) for net in nets}
 
 
-def route_nets(layout, cell, layers_json, nets, router_bin, placement_json=None):
+def route_nets(layout, cell, layers_json, nets, router_bin, placement_json=None, layout_path=None):
     """{net: result}. Broken nets are routed together in one router pass, with
     the placement's matched and self-symmetric nets; nets already in one
     piece ("already_connected") or with no label ("not_found") are left
-    alone."""
+    alone. The router's full log is kept next to `layout_path` (its file),
+    see ka.route_log_dir."""
     metals, labels, vias, _draw, _widths = ka.load_layers(layers_json)
     results, broken = {}, []
     for net in nets:
@@ -116,7 +117,8 @@ def route_nets(layout, cell, layers_json, nets, router_bin, placement_json=None)
                 # Delete routing could never take it out again
                 show_corridor=False,
                 symmetric_nets=ka.symmetric_nets_from_placement(placement_json),
-                self_symmetric_nets=ka.self_symmetric_nets_from_placement(placement_json))
+                self_symmetric_nets=ka.self_symmetric_nets_from_placement(placement_json),
+                layout_path=layout_path)
         for net in broken:
             results[net] = routed.get(net, {"status": "route_failed", "net": net})
     return results
@@ -144,7 +146,8 @@ def route_summary(results):
     return "; ".join(parts), not bad
 
 
-def run_action(layout, cell, action, nets, router_bin, layers_json, placement_json=None):
+def run_action(layout, cell, action, nets, router_bin, layers_json, placement_json=None,
+               layout_path=None):
     """(per-net result or None, status text, ok) of `action` ("route" or
     "delete") on `nets`. An exception (a router output that can't be read,
     ...) is reported in the text, not raised: the macros call this from a
@@ -153,7 +156,7 @@ def run_action(layout, cell, action, nets, router_bin, layers_json, placement_js
         if action == "delete":
             result = delete_routing(layout, cell, nets)
             return result, delete_summary(result), True
-        result = route_nets(layout, cell, layers_json, nets, router_bin, placement_json)
+        result = route_nets(layout, cell, layers_json, nets, router_bin, placement_json, layout_path)
         text, ok = route_summary(result)
         return result, text, ok
     except Exception as exc:                      # noqa: BLE001 -- shown to the user
@@ -190,7 +193,8 @@ def gui_run(action, nets, router_bin, layers_json, title="Nets"):
     view.transaction(("route " if action == "route" else "delete routing of ") + ", ".join(nets))
     try:
         result, text, ok = run_action(cv.layout(), cv.cell, action, nets, router_bin, layers_json,
-                                      getattr(app, "_sfp_placement_json", None))
+                                      getattr(app, "_sfp_placement_json", None),
+                                      layout_path=cv.filename() or None)
     finally:
         view.commit()
     if action == "route" and result:

@@ -286,7 +286,9 @@ if len(names) > 1:
                 symmetric_nets=ka.symmetric_nets_from_placement(
                     getattr(pya.Application.instance(), "_sfp_placement_json", None)),
                 self_symmetric_nets=ka.self_symmetric_nets_from_placement(
-                    getattr(pya.Application.instance(), "_sfp_placement_json", None)))
+                    getattr(pya.Application.instance(), "_sfp_placement_json", None)),
+                # the router's full log is kept beside the layout's file (ka.route_log_dir)
+                layout_path=cv.filename() or None)
     finally:
         view.commit()
     status = {n: results.get(n, {}).get("status") for n in broken}
@@ -325,7 +327,8 @@ try:
             layout, cell, LAYERS_JSON, net_name, router_bin, work_dir,
             waypoints_layer_spec=ka.WAYPOINT_LAYER if use_corridor else None,
             corridor_pitch=corridor_pitch,
-            corridor_guide_weight=corridor_guide_weight)
+            corridor_guide_weight=corridor_guide_weight,
+            layout_path=cv.filename() or None)
         result["resolved_from_selection"] = True
         if unresolved:
             result["unresolved_points"] = unresolved
@@ -342,7 +345,8 @@ if status == "already_connected":
 elif status == "route_failed":
     _say(ka.result_line(net_name, result))           # its log streamed above, live
     pya.MessageBox.warning("Complete Net",
-        f"hanan_router failed to complete '{net_name}'.\n\n{result.get('log', '')[-2000:]}",
+        f"hanan_router failed to complete '{net_name}'.\n\n{result.get('log', '')[-2000:]}"
+        + (f"\n\nFull router log: {result['log_path']}" if result.get("log_path") else ""),
         pya.MessageBox.Ok)
 elif status == "completed":
     view.zoom_fit()
@@ -352,8 +356,9 @@ elif status == "completed":
 else:  # still_broken -- routed something, but the net isn't one piece yet
     _warn(f"'{net_name}' was {result['islands_before']} pieces; routing left it "
         f"in {result['islands_after']} -- check for a spacing conflict or an "
-        "obstacle the router couldn't route around, and see route.log / "
-        "err.log in the working directory the router was run from.")
+        "obstacle the router couldn't route around, and see the router's full log"
+        + (f": {result['log_path']}" if result.get("log_path") else "")
+        + " (set HANAN_VERBOSE=1 before starting KLayout for per-net detail).")
 
 # Keep the docked Nets panel (if open) in step with what was just routed.
 _dock = getattr(pya.Application.instance(), "_arjita_net_dock", None)

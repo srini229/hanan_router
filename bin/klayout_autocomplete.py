@@ -9,6 +9,7 @@ import selectors
 import subprocess
 import sys
 import tempfile
+import time
 
 import klayout.db as db
 
@@ -495,14 +496,111 @@ class _Tail(_Lines):
         return self.feed(data) + (self.rest() if final else [])
 
 
+VERBOSE_ENV = "HANAN_VERBOSE"         # the router's log level: 0 results (default) .. 3 everything
+ROUTE_LOG_DIR_ENV = "HANAN_ROUTE_LOG_DIR"
+ROUTE_LOGS_KEPT = 50                  # per log folder, newest first; older ones are deleted
+
+
+def route_log_dir(layout_path=None):
+    """The folder each router run's full log is kept in: $HANAN_ROUTE_LOG_DIR
+    when set; else next to the layout file -- <its folder>/route_logs when that
+    folder is already inside an arjita_work tree, <its folder>/arjita_work/
+    route_logs otherwise; else (an unsaved layout) ~/.cache/hanan_router/logs
+    ($XDG_CACHE_HOME honoured)."""
+    env = os.environ.get(ROUTE_LOG_DIR_ENV)
+    if env:
+        return env
+    if layout_path:
+        d = os.path.dirname(os.path.abspath(layout_path))
+        if "arjita_work" in d.split(os.sep):
+            return os.path.join(d, "route_logs")
+        return os.path.join(d, "arjita_work", "route_logs")
+    return _cache_log_dir()
+
+
+def _cache_log_dir():
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(cache, "hanan_router", "logs")
+
+
+def _read_text(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def keep_router_log(work_dir, log_dir, tag, extra=""):
+    """Copy a run's route.log (and err.log, and `extra`: what the router printed
+    on its own stdout/stderr, if anything) out of `work_dir`, which may be a
+    temporary folder, to <log_dir>/<YYYYmmdd-HHMMSS>-<tag>.log; return that
+    path, or None when no folder could take it.  A folder that cannot be
+    written falls back to the cache folder; the oldest logs beyond
+    ROUTE_LOGS_KEPT are deleted."""
+    tag = re.sub(r"[^A-Za-z0-9_.+-]+", "_", tag or "route").strip("._") or "route"
+    text = _read_text(os.path.join(work_dir, "route.log"))
+    for title, part in (("err.log", _read_text(os.path.join(work_dir, "err.log"))),
+                        ("router stdout/stderr", extra)):
+        if part:
+            text += ("" if not text or text.endswith("\n") else "\n") + f"----- {title} -----\n" + part
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for d in dict.fromkeys([log_dir, _cache_log_dir()]):
+        try:
+            os.makedirs(d, exist_ok=True)
+            n = 1
+            while True:
+                path = os.path.join(d, f"{stamp}-{tag}" + (f"-{n}" if n > 1 else "") + ".log")
+                try:
+                    with open(path, "x") as f:     # never another run's log
+                        f.write(text)
+                    break
+                except FileExistsError:
+                    n += 1
+        except OSError:
+            continue
+        _prune_logs(d)
+        return path
+    return None
+
+
+def _prune_logs(d):
+    try:
+        logs = sorted((e for e in os.scandir(d)
+                       if e.is_file() and re.match(r"\d{8}-\d{6}-.*\.log$", e.name)),
+                      key=lambda e: e.stat().st_mtime, reverse=True)
+        for e in logs[ROUTE_LOGS_KEPT:]:
+            os.remove(e.path)
+    except OSError:
+        pass
+
+
+class RouterRun(tuple):
+    """run_router's (exit code, log, routed DEF path, debug LEF path), and in
+    .log_path where the run's full log was kept (None if it could not be)."""
+
+    def __new__(cls, items, log_path=None):
+        self = super().__new__(cls, items)
+        self.log_path = log_path
+        return self
+
+
 def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
-               work_dir, uu, net_name, rsmt=True, echo=None):
-    """Run hanan_router on the inputs in `work`; return (exit code, log, routed
-    DEF path, debug LEF path).  The router writes its log to route.log and
-    err.log in `work_dir` (and a little to its stdout/stderr): every line of
-    the three is passed to `echo` as it comes (default: printed as
-    "hanan_router: <line>", for the launcher's KLayout tab) and the log is
-    all of them, in that order."""
+               work_dir, uu, net_name, rsmt=True, echo=None, verbose=None,
+               log_dir=None, log_tag=None):
+    """Run hanan_router on the inputs in `work`; return a RouterRun: (exit
+    code, log, routed DEF path, debug LEF path), and .log_path.  The router
+    writes its log to route.log and err.log in `work_dir` (and a little to its
+    stdout/stderr): every line of the three is passed to `echo` as it comes
+    (default: printed as "hanan_router: <line>", for the launcher's KLayout
+    tab) and the log is all of them, in that order.
+
+    The router logs at level $HANAN_VERBOSE (`verbose`, when given, wins): 0,
+    the default, is the results only -- what was routed, what was left open,
+    shorts, DRC, the summary; 1 adds per-net and per-attempt detail, 2 and 3
+    more still.  Whatever the level, route.log and err.log are kept after the
+    run (keep_router_log, into `log_dir`, default route_log_dir()) and one
+    "route: full router log: <path>" line says where."""
     out_dir = os.path.join(work_dir, "route_out")
     os.makedirs(out_dir, exist_ok=True)
     cmd = [router_bin, "-d", layers_json, "-p", placement_path,
@@ -510,6 +608,8 @@ def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
     if rsmt:
         cmd.append("-rsmt")
     env = dict(os.environ, HANAN_DEBUG_NET=net_name)
+    if verbose is not None:
+        env[VERBOSE_ENV] = str(verbose)
     echo = echo or _say_router
     tails = [_Tail(os.path.join(work_dir, name)) for name in ("route.log", "err.log")]
     for t in tails:                                # an earlier run's log is not this one's
@@ -517,11 +617,13 @@ def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
             os.remove(t.path)
         except OSError:
             pass
-    log = []
+    log, piped = [], []
 
-    def emit(lines):
+    def emit(lines, pipe=False):
         for line in lines:
             log.append(line + "\n")
+            if pipe:
+                piped.append(line + "\n")
             try:
                 echo(line)
             except Exception:  # noqa: BLE001 -- echoing never fails the route
@@ -539,7 +641,7 @@ def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
                     if sel.select(timeout=0.2):
                         data = os.read(p.stdout.fileno(), 65536)
                         if data:
-                            emit(pipe.feed(data))
+                            emit(pipe.feed(data), pipe=True)
                         else:
                             sel.unregister(p.stdout)
                             pipe_open = False
@@ -551,7 +653,7 @@ def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
                 for t in tails:
                     emit(t.read())
         p.wait()
-        emit(pipe.rest())
+        emit(pipe.rest(), pipe=True)
         for t in tails:
             emit(t.read(final=True))
     finally:
@@ -559,9 +661,14 @@ def run_router(router_bin, layers_json, placement_path, lef_path, ndr_path,
             p.kill()
             p.wait()
         p.stdout.close()
+        # kept even when interrupted: the temp work dir takes route.log with it
+        log_path = keep_router_log(work_dir, log_dir or route_log_dir(), log_tag or net_name,
+                                   "".join(piped))
+        if log_path:
+            say(f"full router log: {log_path}")
     routed_def = os.path.join(out_dir, "TOP_CONC_0.def")
     debug_lef = os.path.join(work_dir, f"net_TOP_CONC_0_{net_name}.lef")
-    return p.returncode, "".join(log), routed_def, debug_lef
+    return RouterRun((p.returncode, "".join(log), routed_def, debug_lef), log_path)
 
 
 def result_line(net, r):
@@ -1124,8 +1231,10 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
                             show_corridor=True, show_obstacles=True,
                             corridor_layer_spec=None, corridor_margin_um=0.0,
                             waypoints_layer_spec=None, corridor_pitch=None,
-                            corridor_guide_weight=None):
-    """Route and paint the missing connections of one net; return a result dict."""
+                            corridor_guide_weight=None, layout_path=None, verbose=None):
+    """Route and paint the missing connections of one net; return a result dict.
+    The router's full log is kept under route_log_dir(layout_path) -- the
+    layout's file, when it has one -- and named in the result's "log_path"."""
     metals, labels, vias, draw_by_name, widths = load_layers(layers_json)
     islands, all_by_layer = net_islands(layout, cell, metals, labels, vias, net_name)
 
@@ -1209,11 +1318,13 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
         work_dir, net_name, islands, obstacles_by_layer, dbu_um, uu, bbox_um,
         widths, virtual_pins_um, corridor_topology_um, corridor_pitch,
         corridor_guide_weight)
-    rc, log, routed_def, debug_lef = run_router(
+    run = run_router(
         router_bin, layers_json, placement_path, lef_path, ndr_path,
-        work_dir, uu, net_name, rsmt)
+        work_dir, uu, net_name, rsmt, verbose=verbose,
+        log_dir=route_log_dir(layout_path), log_tag=f"{cell.name}-{net_name}")
+    rc, log, routed_def, debug_lef = run
     if rc != 0 or not os.path.exists(routed_def):
-        return {"status": "route_failed", "net": net_name, "log": log}
+        return {"status": "route_failed", "net": net_name, "log": log, "log_path": run.log_path}
 
     inserted = paint_routed_def(layout, cell, routed_def, net_name, draw_by_name, uu,
                                 min_widths=widths)
@@ -1235,14 +1346,15 @@ def complete_net_on_layout(layout, cell, layers_json, net_name, router_bin,
             "corridor_shapes": corridor_shapes,
             "corridor_wall_shapes": corridor_wall_shapes,
             "obstacle_shapes": obstacle_shapes,
-            "layout": layout, "log": log}
+            "layout": layout, "log": log, "log_path": run.log_path}
 
 
 def complete_net_from_points(layout, cell, layers_json, points, router_bin,
                               work_dir, uu=1000, margin_um=5.0, rsmt=True,
                               show_corridor=True, show_obstacles=True,
                               waypoints_layer_spec=WAYPOINT_LAYER,
-                              corridor_pitch=None, corridor_guide_weight=None):
+                              corridor_pitch=None, corridor_guide_weight=None,
+                              layout_path=None, verbose=None):
     """complete_net_on_layout for the net under the given world points."""
     metals, labels, vias, _draw, _widths = load_layers(layers_json)
     if not points:
@@ -1270,7 +1382,8 @@ def complete_net_from_points(layout, cell, layers_json, points, router_bin,
                                      show_corridor, show_obstacles,
                                      waypoints_layer_spec=waypoints_layer_spec,
                                      corridor_pitch=corridor_pitch,
-                                     corridor_guide_weight=corridor_guide_weight)
+                                     corridor_guide_weight=corridor_guide_weight,
+                                     layout_path=layout_path, verbose=verbose)
     result["resolved_from_selection"] = True
     if unresolved:
         result["unresolved_points"] = unresolved
@@ -1399,11 +1512,14 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
                              show_corridor=True,
                              waypoints_layer_spec=WAYPOINT_LAYER,
                              corridor_pitch=None, corridor_guide_weight=None,
-                             symmetric_nets=None, self_symmetric_nets=None):
+                             symmetric_nets=None, self_symmetric_nets=None,
+                             layout_path=None, verbose=None):
     """Route several nets in one router pass, each optionally along its own
     drawn corridor. `symmetric_nets` ([(net1, net2), ...]): pairs routed as
     mirror images when both are in this pass; `self_symmetric_nets` ([(net,
-    "V"|"H", axis um or None), ...]): nets routed as their own mirror image."""
+    "V"|"H", axis um or None), ...]): nets routed as their own mirror image.
+    The router's full log is kept under route_log_dir(layout_path) -- the
+    layout's file, when it has one -- and named in results["log_path"]."""
     metals, labels, vias, draw_by_name, widths = load_layers(layers_json)
 
     results = {}
@@ -1495,12 +1611,16 @@ def complete_nets_on_layout(layout, cell, layers_json, net_names, router_bin,
         self_symmetric_nets=self_symmetric_nets)
 
     # HANAN_DEBUG_NET=1 dumps a debug LEF for every net
-    rc, log, routed_def, _debug_lef = run_router(
+    run = run_router(
         router_bin, layers_json, placement_path, lef_path, ndr_path,
-        work_dir, uu, "1", rsmt)
+        work_dir, uu, "1", rsmt, verbose=verbose,
+        log_dir=route_log_dir(layout_path), log_tag=cell.name)
+    rc, log, routed_def, _debug_lef = run
+    results["log_path"] = run.log_path
     if rc != 0 or not os.path.exists(routed_def):
         for net_name in per_net_islands:
-            results[net_name] = {"status": "route_failed", "net": net_name, "log": log}
+            results[net_name] = {"status": "route_failed", "net": net_name, "log": log,
+                                 "log_path": run.log_path}
         return results
 
     for net_name, islands in per_net_islands.items():
@@ -1536,7 +1656,7 @@ def complete_net(gds_path, layers_json, net_name, router_bin, work_dir,
     cell = layout.top_cell() if top_cell is None else layout.cell(top_cell)
     return complete_net_on_layout(layout, cell, layers_json, net_name,
                                    router_bin, work_dir, uu, margin_um, rsmt,
-                                   show_corridor, show_obstacles)
+                                   show_corridor, show_obstacles, layout_path=gds_path)
 
 
 def main():

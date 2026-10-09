@@ -251,7 +251,9 @@ try:
             symmetric_nets=ka.symmetric_nets_from_placement(
                 getattr(pya.Application.instance(), "_sfp_placement_json", None)),
             self_symmetric_nets=ka.self_symmetric_nets_from_placement(
-                getattr(pya.Application.instance(), "_sfp_placement_json", None)))
+                getattr(pya.Application.instance(), "_sfp_placement_json", None)),
+            # the router's full log is kept beside the layout's file (ka.route_log_dir)
+            layout_path=cv.filename() or None)
 finally:
     view.commit()
 
@@ -272,6 +274,8 @@ if failed:
 for line in ka.result_lines(results):
     _say(line)
 if still_broken or failed:
+    if results.get("log_path"):          # already on stdout; the dialog names it too
+        summary += f"\nFull router log: {results['log_path']}"
     _warn(summary)
 else:
     _status(summary, 8000)

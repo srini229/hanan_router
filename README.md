@@ -190,9 +190,9 @@ or `HANAN_VERBOSE=<N>` selects it.
 
 | Level | Contents |
 |-------|----------|
-| `0` (default) | Results only: what routed, what is open, DRC, shorts, wirelengths, summaries. |
-| `1` | Per-net detail: the pin pairs chosen, the via table, same-net obstacle filtering, where routes were attached. |
-| `2` | Per-element dumps: every escape point, every via-pad decision, the per-layer cost and width tables. |
+| `0` (default) | Results only: the `Effective settings` banner, warnings and errors, `ROUTE_SUMMARY` / `OPEN NET` / `OPEN_WIRE`, `WIRELENGTH` per net and total, `SYMMETRY` outcomes, shorts, DRC findings and summaries, a post-route escape check that fails, the open-net debug LEF it wrote, and `RUNTIME` (the total). |
+| `1` | Per-net and per-attempt detail: every wire's search (`routing :`, `num src`, `sol found` / `sol not found`, search skips and retries), corridors, pin-escape SAT checks, routing orders, reorder progress, the fallback passes, the via table, timings, `Using options`. |
+| `2` | Per-element dumps: every escape point, every via-pad decision, the layer, cost and width tables, the LEF / netlist read trace, the per-wire debug dumps' log copy. |
 | `3` | Everything, including the per-layer expansion breakdown of each search. |
 
 The level changes only what is written; the routed result is identical at every
@@ -206,6 +206,25 @@ lines arrive in bursts on a long run). The macros then print one
 `route: <net>: ...` line per net, the summary and the text of every dialog
 (`pwr-grid: `, `lvs: `, `nets: ` for the power grid, LVS and Nets-panel
 macros). Started from the Arjita launcher, all of it shows in its KLayout tab.
+
+The router runs there at the default level, so the tab gets the results (a
+Route All Nets on the dac6 latch cell: 35 lines, where it was 27,965 before the
+detail moved to level 1). For the detail, start KLayout (or the launcher) with
+`HANAN_VERBOSE=1` (or 2, 3) in its environment: `run_router` passes it to the
+router (its `verbose=` argument, when given, wins). Whatever the level, each
+run's whole `route.log` / `err.log` is kept -- the macros route in a temporary
+folder that goes when they finish -- and one `route: full router log: <path>`
+line names it:
+
+| Where | When |
+|-------|------|
+| `$HANAN_ROUTE_LOG_DIR` | when set |
+| `<layout folder>/route_logs/` | the layout file sits inside an `arjita_work` tree |
+| `<layout folder>/arjita_work/route_logs/` | any other saved layout |
+| `~/.cache/hanan_router/logs/` (`$XDG_CACHE_HOME`) | an unsaved layout, or a folder that cannot be written |
+
+Each log is `<YYYYmmdd-HHMMSS>-<cell>.log` (`<cell>-<net>` for one net); the
+newest 50 of a folder are kept. The results also carry it as `"log_path"`.
 
 ## Parallel routing
 
