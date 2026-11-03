@@ -2146,6 +2146,7 @@ void Router::enforceMinAreaShapes(Geom::LayerRects& sol) const
 void Router::buildSol(Geom::LayerRects& sol)
 {
   _sollen = 0;
+  _solsegs.clear();
   if (!_sol) return;
   const Node* n = _sol;
   std::set<const Node*> seen;   // a cycle here would allocate until the OOM killer
@@ -2250,6 +2251,7 @@ void Router::buildSol(Geom::LayerRects& sol)
           }
         }
         _sollen += std::abs(n->x() - parent->x()) + std::abs(n->y() - parent->y());
+        _solsegs.push_back({n->z(), n->x(), n->y(), parent->x(), parent->y()});
         Geom::Rect run = Geom::Rect(n->x(), n->y(), parent->x(), parent->y()).bloatby(extnx1, extny1, extnx2, extny2);
         if (minArea(n->z()) > 0 && !applyMinArea(run, n->z(), n->x() == parent->x()))
           COUT_AT(LogLevel::NET) << "MINAREA " << _name << " layer " << LAYER_NAMES[n->z()] << " : " << run.str() << " : no legal extension\n";

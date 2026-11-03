@@ -147,6 +147,7 @@ class Net {
     bool _quick{false};                                    // see setQuick
     const std::set<int>* _gridX{nullptr};                 // see setGridLines
     const std::set<int>* _gridY{nullptr};
+    std::vector<Router::WireSeg> _wiresegs;   // the centreline runs _wirelen sums, as routed
   public:
     Net(const std::string& name) : _name{name}, _bbox{}, _unroute{1}, _exclude{0}, _detour{0}, _driver{} {}
     ~Net()
@@ -239,6 +240,7 @@ class Net {
       _routeshapes.clear();
       _routeshapeswithpins.clear();
       _wirelen = 0;
+      _wiresegs.clear();
       _bbox = Geom::Rect();
       _unroute = 1;
       _openwires.clear();
@@ -302,6 +304,7 @@ class Net {
     long wirelength() const { return _wirelen; }
     // this net's own spacing rule on a layer (NDR), 0 where it has none
     int ndrSpace(const int z) const { auto it = _ndrspaces.find(z); return it == _ndrspaces.end() ? 0 : it->second; }
+    const std::vector<Router::WireSeg>& wireSegments() const { return _wiresegs; }
     // a route drawn elsewhere (a symmetric partner's mirror), installed as this net's own
     void setRoute(const Geom::LayerRects& sol, const long wirelen)
     {
@@ -315,6 +318,8 @@ class Net {
       Geom::MergeLayerRects(_routeshapes, sol, &_bbox);
     }
     void addWirelength(const long l) { _wirelen += l; }
+    // a route whose centreline is known run by run (a crossover: kept mirror pieces and the bridges routed to them)
+    void setWireSegments(const std::vector<Router::WireSeg>& s, const long wirelen) { _wiresegs = s; _wirelen = wirelen; }
     long rsmtLength() const { return _rsmtlen; }
     long mstLength() const { return _mstlen; }
     int halfpm() const { return _bbox.halfpm(); }

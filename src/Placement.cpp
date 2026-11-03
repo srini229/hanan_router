@@ -21,6 +21,65 @@ namespace Placement {
 
 std::chrono::nanoseconds Module::writeTime{0}, Module::checkTime{0};
 
+// The centreline of a route installed from kept pieces of a partner's mirror and the wires routed to bridge them,
+// measured as a routed net's is (the sum of its runs): each mirrored run counts where it lies on the kept metal of its
+// layer, each bridging run where it does not lie along such a kept run. Returns those runs.
+static std::vector<Router::WireSeg> crossoverCentreline(const std::vector<Router::WireSeg>& mirrored,
+                                                        const Geom::LayerRects& kept,
+                                                        const std::vector<Router::WireSeg>& bridges)
+{
+  using Iv = std::pair<int, int>;
+  auto unite = [](std::vector<Iv>& v) {
+    std::sort(v.begin(), v.end());
+    std::vector<Iv> out;
+    for (auto& i : v) {
+      if (!out.empty() && i.first <= out.back().second) out.back().second = std::max(out.back().second, i.second);
+      else out.push_back(i);
+    }
+    v.swap(out);
+  };
+  auto run = [](const Router::WireSeg& s, const bool horiz, const int c, const Iv& i) -> Router::WireSeg {
+    return horiz ? Router::WireSeg{s.z, i.first, c, i.second, c} : Router::WireSeg{s.z, c, i.first, c, i.second};
+  };
+  std::vector<Router::WireSeg> out;
+  std::map<std::tuple<int, bool, int>, std::vector<Iv>> onKept;   // (layer, horizontal, track) -> kept spans
+  for (auto& s : mirrored) {
+    if (!s.length()) continue;
+    const bool horiz = s.y1 == s.y2;
+    const int c = horiz ? s.y1 : s.x1;
+    const Iv span = horiz ? Iv(std::min(s.x1, s.x2), std::max(s.x1, s.x2)) : Iv(std::min(s.y1, s.y2), std::max(s.y1, s.y2));
+    auto it = kept.find(s.z);
+    if (it == kept.end()) continue;
+    std::vector<Iv> on;
+    for (auto& r : it->second) {
+      if (horiz ? (c < r.ymin() || c > r.ymax()) : (c < r.xmin() || c > r.xmax())) continue;
+      const int lo = std::max(span.first, horiz ? r.xmin() : r.ymin());
+      const int hi = std::min(span.second, horiz ? r.xmax() : r.ymax());
+      if (lo < hi) on.emplace_back(lo, hi);
+    }
+    unite(on);
+    auto& k = onKept[std::make_tuple(s.z, horiz, c)];
+    for (auto& i : on) { out.push_back(run(s, horiz, c, i)); k.push_back(i); }
+  }
+  for (auto& k : onKept) unite(k.second);
+  for (auto& s : bridges) {
+    if (!s.length()) continue;
+    const bool horiz = s.y1 == s.y2;
+    const int c = horiz ? s.y1 : s.x1;
+    Iv span = horiz ? Iv(std::min(s.x1, s.x2), std::max(s.x1, s.x2)) : Iv(std::min(s.y1, s.y2), std::max(s.y1, s.y2));
+    auto it = onKept.find(std::make_tuple(s.z, horiz, c));
+    if (it != onKept.end())
+      for (auto& k : it->second) {   // sorted, disjoint
+        if (k.second <= span.first) continue;
+        if (k.first >= span.second) break;
+        if (k.first > span.first) out.push_back(run(s, horiz, c, Iv(span.first, k.first)));
+        span.first = std::max(span.first, k.second);
+      }
+    if (span.first < span.second) out.push_back(run(s, horiz, c, span));
+  }
+  return out;
+}
+
 void Port::print() const
 {
   COUT << "port : " << _name << '\n';
@@ -921,6 +980,22 @@ void Module::route(Router::Router& router, const std::string& outdir)
         COUT_AT(LogLevel::NET) << "crossover mirror : " << nets[i]->name() << " did not close; routing it under the guide\n";
         nets[i]->clearRoutes();
         return false;
+      }
+      // the route is the kept pieces and the bridges: its wirelength is their centreline, not the bridges' alone
+      {
+        std::vector<Router::WireSeg> ms;
+        for (auto s : a->wireSegments()) {
+          if (vert) { s.x1 = 2 * pos - s.x1; s.x2 = 2 * pos - s.x2; }
+          else { s.y1 = 2 * pos - s.y1; s.y2 = 2 * pos - s.y2; }
+          ms.push_back(s);
+        }
+        const long bridged = nets[i]->wirelength();
+        const auto segs = crossoverCentreline(ms, kept, nets[i]->wireSegments());
+        long wl = 0;
+        for (auto& s : segs) wl += s.length();
+        nets[i]->setWireSegments(segs, wl);
+        COUT_AT(LogLevel::NET) << "crossover mirror : " << nets[i]->name() << " wirelength " << wl << " (bridges "
+             << bridged << ", of the mirror's " << a->wirelength() << ")\n";
       }
       using namespace boost::polygon::operators;
       double on = 0, all = 0;

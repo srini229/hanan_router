@@ -39,6 +39,11 @@ namespace Router {
 typedef double CostType;
 const auto CostTypeMax = std::numeric_limits<CostType>::max();
 class Node;
+// one straight run of a solution's centreline on a metal layer; solLength() is the sum of their lengths
+struct WireSeg {
+  int z, x1, y1, x2, y2;
+  long length() const { return std::abs(static_cast<long>(x2) - x1) + std::abs(static_cast<long>(y2) - y1); }
+};
 
 class Via {
   private:
@@ -636,6 +641,7 @@ class Router {
     // Router ran. Placement uses it to size a block's reorder effort.
     size_t _moduleExpansions{0};
     long _sollen{0};
+    std::vector<WireSeg> _solsegs;
     size_t _maxExpansions{100000};
     std::vector<int> _aboveViaLayer, _belowViaLayer;
     Geom::LayerRects _sameNetCuts;
@@ -1150,6 +1156,7 @@ class Router {
     // also empty on a legitimate zero-length (already-coincident) solution.
     bool lastSolutionFound() const { return _lastSolFound; }
     long solLength() const { return _sollen; }
+    const std::vector<WireSeg>& solSegments() const { return _solsegs; }
     void setMBox(const Geom::Rect& box) { _mbox = box; }
     void printSol() const;
     void plot() const;

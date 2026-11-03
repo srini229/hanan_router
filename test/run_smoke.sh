@@ -228,6 +228,33 @@ shorts_clean() {
   fi
 }
 
+# connected_clean <name> <case> <lef> <layers> : test/check_connected.py finds every net's DEF metal and pins one conductor
+connected_clean() {
+  local name=$1 dir="$OUTROOT/$2" out rc
+  out=$(python3 ./check_connected.py "$(ls "$dir"/*_0.def | head -1)" "$3" "$4" 2>&1)
+  rc=$?
+  out=$(echo "$out" | tail -1)
+  if [ $rc = 0 ] && [ "$out" = "0 open net(s)" ]; then
+    echo "PASS $name"; PASS=$((PASS+1))
+  else
+    echo "FAIL $name :$out;"; FAIL=$((FAIL+1)); ERRS="$ERRS$name:$out;\n"
+  fi
+}
+
+# wirelength_drawn <name> <case> <net...> : test/check_wirelength.py finds each net's WIRELENGTH the centreline of its DEF metal
+wirelength_drawn() {
+  local name=$1 dir="$OUTROOT/$2" out rc
+  shift 2
+  out=$(python3 ./check_wirelength.py "$(ls "$dir"/*_0.def | head -1)" "$dir/route.log" "$@" 2>&1)
+  rc=$?
+  out=$(echo "$out" | tail -1)
+  if [ $rc = 0 ]; then
+    echo "PASS $name"; PASS=$((PASS+1))
+  else
+    echo "FAIL $name :$out;"; FAIL=$((FAIL+1)); ERRS="$ERRS$name:$out;\n"
+  fi
+}
+
 # sol_cuts <name> <case> <n> : the replayed wire's solution draws exactly n via cuts
 sol_cuts() {
   local name=$1 dir="$OUTROOT/$2" n
@@ -1301,6 +1328,20 @@ LOGMUST="crossover mirror : CROSSN from CROSSP|ROUTE_SUMMARY module=COMPARATOR_0
 run_case symmetry_crossover_cut "" -v 1 -d $IN/magical/layers_m5hv.json -p $IN/magical/comp/placement.json \
   -l $IN/magical/comp/cell.lef -ndr $IN/magical/comp/ndr.json -uu 1000 -reorder 30
 shorts_clean symmetry_crossover_cut_shorts symmetry_crossover_cut magical/comp/cell.lef magical/layers_m5hv.json
+connected_clean symmetry_crossover_cut_connected symmetry_crossover_cut magical/comp/cell.lef magical/layers_m5hv.json
+connected_clean symmetry_crossover_connected symmetry_crossover sym_latch/combined.lef layers_sky130_bench.json
+# a crossover net's wirelength is its whole route, the kept mirror pieces with the bridges: it once counted the
+# bridges alone, a seventh and a fifth of the partner's
+wirelength_drawn symmetry_crossover_wirelength symmetry_crossover OUTN OUTP
+wirelength_drawn symmetry_crossover_cut_wirelength symmetry_crossover_cut CROSSN CROSSP
+
+# 55d7. virtual_chain: net A's two pins with three virtual pins in a row between them, the middle one a wide bar.
+#       The bar's connections both end on virtual pins (as a crossover mirror's pieces can), and it was left out of
+#       the route: the wires to it ended on nothing, an open the router counted routed. check_connected.py must find
+#       A one conductor.
+run_case virtual_chain "VPCHAIN_CONC_0.def" -d $IN/layers.json -p $IN/vpchain.netlist.json -l $IN/m1adj_escape.lef \
+  -ndr $IN/vpchain_ndr.json
+connected_clean virtual_chain_connected virtual_chain m1adj_escape.lef layers.json
 
 # 55d7. symmetry_mirror_fallback: X and Y of the GF180MCU demo latch with the nMOS guard ring, as the KLayout flow
 #       hands them over: a pair with no axis given, whose pins put it at H:18420, about which nothing mirrors. A

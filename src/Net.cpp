@@ -404,6 +404,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
 #endif
   _unroute = 0;
   _wirelen = 0;
+  _wiresegs.clear();
   _openwires.clear();
   std::vector<const Pin*> sortedpins(_pins.begin(), _pins.end());
   std::sort(sortedpins.begin(), sortedpins.end(),
@@ -774,6 +775,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
       // additional shapes and legitimately return an empty sol on success.
       if (router.lastSolutionFound()) {
         _wirelen += router.solLength();
+        _wiresegs.insert(_wiresegs.end(), router.solSegments().begin(), router.solSegments().end());
 #if DEBUG
         for (auto& l : sol) {
           for (auto& s : l.second) {
@@ -831,6 +833,14 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
           Geom::MergeLayerRects(const_cast<Geom::LayerRects&>(port2->shapes()), port1->shapes(), &_bbox);
           Geom::MergeLayerRects(_routeshapeswithpins, port1->shapes(), &_bbox);
           Geom::MergeLayerRects(_routeshapes, port1->shapes(), &_bbox);
+        }
+      }
+      // two virtual ports joined to each other: neither branch above keeps them, and a virtual port none of whose
+      // connections reaches a real one would be left out of the route, its wires ending on nothing
+      if (port1->isVirtualPort() && port2->isVirtualPort() && _driver.empty()) {
+        for (auto* port : {port1, port2}) {
+          Geom::MergeLayerRects(_routeshapeswithpins, port->shapes(), &_bbox);
+          Geom::MergeLayerRects(_routeshapes, port->shapes(), &_bbox);
         }
       }
       router.clearObstacles(true);
