@@ -1,0 +1,8 @@
+{
+ "global_signals": [],
+ "leaves": [ { "abstract_name":"PINCELL","bbox":[0,0,32,32],"concrete_name":"PINCELL","terminals":[{"name":"P","rect":[0,0,32,32]}] } ],
+ "modules": [ { "abstract_name":"VPCHAIN","bbox":[0,0,1600,600],"concrete_name":"VPCHAIN_CONC_0","instances":[
+   {"abstract_template_name":"PINCELL","concrete_template_name":"PINCELL","fa_map":[{"actual":"A","formal":"P"}],"instance_name":"I_L","transformation":{"oX":40,"oY":300,"sX":1,"sY":1}},
+   {"abstract_template_name":"PINCELL","concrete_template_name":"PINCELL","fa_map":[{"actual":"A","formal":"P"}],"instance_name":"I_R","transformation":{"oX":1500,"oY":300,"sX":1,"sY":1}}
+ ],"parameters":["A"] } ]
+}
