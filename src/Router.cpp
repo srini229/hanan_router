@@ -2686,6 +2686,13 @@ Geom::LayerRects Router::findSol()
         _hanangridv.clear();
         _hanangridh.clear();
         _expansions = 0;
+        // it failed by draining its region: what followed then follows now
+        const auto drained = (attempt == 0) ? _drainedSearches.find(key) : _drainedSearches.end();
+        if (drained != _drainedSearches.end()) {
+          minExpansions = std::min(minExpansions, drained->second);
+          COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass 1 : pass 0 exhausted its region without reaching a target; the reverse pass cannot differ\n";
+          break;
+        }
         continue;
       }
       std::vector<unsigned> layerExpansions(_maxLayer + 1, 0);
@@ -2732,6 +2739,7 @@ Geom::LayerRects Router::findSol()
       }
       minExpansions = std::min(minExpansions, _expansions);
       const bool sourceBoxedIn = !_sol && !patterned && exhausted && attempt == 0;
+      if (sourceBoxedIn && memoise) _drainedSearches[key] = _expansions;
       clearPQ();
       _hanangridv.clear();
       _hanangridh.clear();
@@ -3288,7 +3296,12 @@ unsigned long long Router::searchKey(const int pass) const
   mix(static_cast<long long>(_maxExpansions));
   mix((_usepinwidth ? 1 : 0) | (_cornerEscape ? 2 : 0) | (_relaxViaEscape ? 4 : 0)
       | (_relaxSrcViaEscape ? 8 : 0) | (_relaxTgtViaEscape ? 16 : 0)
-      | (_rsmtcorridor ? 32 : 0));
+      | (_rsmtcorridor ? 32 : 0)
+      // the via-pad halo lines are grid lines only: the obstacles and the entry
+      // points are the same with and without them, the problem is not. Without
+      // this the halo fallback pass inherits every failure of the passes before
+      // it and never searches its denser grid for exactly the wires it is for.
+      | (_padHaloLines ? 64 : 0));
   for (const auto& v : {_ndrwidthx, _ndrwidthy, _ndrspacex, _ndrspacey}) {
     for (const int n : v) mix(n);
   }

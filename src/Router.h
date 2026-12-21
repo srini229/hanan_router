@@ -650,6 +650,12 @@ class Router {
     // deterministic, so the same obstacles, the same entry points and the same
     // flags must fail again; skipping them cannot change any result.
     std::set<unsigned long long> _failedSearches;
+    // Of those, the forward searches that failed by draining their region, with
+    // the expansions it took. A drained forward search is what lets the reverse
+    // one be skipped as futile; the memo has to remember that too, or a problem
+    // met a second time skips its forward search and runs the reverse one to
+    // its budget -- more work than the first time, for the same answer.
+    std::map<unsigned long long, size_t> _drainedSearches;
     size_t _memoHits{0};
     std::string _modname, _netname;
     int _uu;
@@ -1204,7 +1210,7 @@ class Router {
     void setModName(const std::string& n)
     {
       // obstacles differ from block to block, so nothing carries over
-      if (n != _modname) { _failedSearches.clear(); _memoHits = 0; }
+      if (n != _modname) { _failedSearches.clear(); _drainedSearches.clear(); _memoHits = 0; }
       _modname = n;
     }
     size_t memoHits() const { return _memoHits; }

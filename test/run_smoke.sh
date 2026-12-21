@@ -177,6 +177,28 @@ replay_faithful() {
   fi
 }
 
+# memo_keeps_drained <name> <case>
+# A forward search that drains its region proves the reverse search futile, so the reverse one is
+# not run. When the same problem comes round again the failed-search memo skips the forward search;
+# the reverse one must then be skipped too, as it was the first time, and not run to its budget
+# (it did: on a public 72-transistor block 10-15% of all expansions went there). In a -v 1 log, a
+# reverse search that fails straight after its forward search was skipped by the memo is exactly
+# that case: had the reverse search been run and failed the first time, the memo would hold it too.
+memo_keeps_drained() {
+  local name=$1 log="$OUTROOT/$2/route.log" out
+  out=$(awk '
+    /^ROUTING_ORDER/ { delete pend }
+    /^search skipped for .* in pass 0 : identical problem already failed/ { pend[$4] = 1; hits++; next }
+    /^search failed in pass 1 for / { if ($7 in pend) { n++; split($0, a, " after "); e += a[2] + 0 } delete pend[$7]; next }
+    /^sol found with / { delete pend[$NF] }
+    END { if (!hits) print " no-forward-search-skipped-by-the-memo;"; else if (n) print " " n "-reverse-search(es)-run-after-a-drained-forward-one(" e "-expansions);" }' "$log" 2>&1)
+  if [ -z "$out" ]; then
+    echo "PASS $name"; PASS=$((PASS+1))
+  else
+    echo "FAIL $name :$out"; FAIL=$((FAIL+1)); ERRS="$ERRS$name:$out\n"
+  fi
+}
+
 # log_count_lt <name> <case-fewer> <case-more> <pattern> <field>
 # Asserts a numeric field summed over matching log lines is strictly smaller in
 # the first case than in the second -- e.g. fewer escape points seeded.
@@ -553,15 +575,20 @@ run_case sat_clash "" -v 1 \
   -d $IN/layers.json -p $IN/sat_clash.netlist.json \
   -l $IN/sat_clash.lef -ndr $IN/sat_clash_ndr.json
 
-# 20. reorder: 5 nets criss-cross through one capacity-limited gap in a wall (left
-#     pins top->down, right pins bottom->up). The default HPWL net order strands
-#     one net; the reorder search promotes blocked nets up the routing order
+# 20. reorder: 5 nets criss-cross through one gap in a wall (left pins bottom->up,
+#     right pins top->down, so every pair crosses). The default HPWL net order
+#     strands one net; the reorder search promotes it up the routing order
 #     (priority grows each pass a net stays open) and routes all five. Built by
-#     gen_reorder.py (N=5 GAP=280,540). LOGMUST proves the default order failed
-#     (that message only prints when the first attempt leaves nets open); the
-#     ROUTE_SUMMARY unrouted count (0) and NETROUTED (every net has a via) both
-#     confirm the reorder routed the whole module.
-LOGMUST="promoting blocked nets up the routing order"
+#     gen_reorder.py, which holds the gap (test_gen_reorder.py holds the files to
+#     it). LOGMUST proves the default order failed (that message only prints when
+#     the first attempt leaves nets open) and that a reorder pass is what closed
+#     the block; LOGNOT that neither later stage (corner escapes, via-pad halo
+#     lines) was needed for it -- a fixture the search no longer solves otherwise
+#     keeps passing on whatever those stages happen to do. The ROUTE_SUMMARY
+#     unrouted count (0) and NETROUTED (every net has a via) confirm the whole
+#     module routed.
+LOGMUST="promoting blocked nets up the routing order|reorder pass [0-9]*/[0-9]* : 0 unrouted"
+LOGNOT="re-routing with corner pin-escape points|re-routing with via-pad halo grid lines"
 NETROUTED="N0|N1|N2|N3|N4"
 run_case reorder "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
@@ -569,14 +596,14 @@ run_case reorder "REORDER_CONC_0.def" -v 1 \
 
 # 21. reorder_disabled: the same case with -reorder 0 turns the net-ordering search
 #     off, so the one net the default HPWL order strands stays open. Exercises the
-#     -reorder argument (Router::setReorderPasses) and confirms the search is what
-#     routes it: LOGMUST asserts the ROUTE_SUMMARY still reports one unrouted net. -viacost 0 keeps the
-#     layer-file via cost the case was built on (priced by resistance, the stranded net finds a way).
+#     -reorder argument (Router::setReorderPasses) and, being case 20 with only that
+#     switch changed, confirms the search is what routes it: LOGMUST asserts the
+#     ROUTE_SUMMARY still reports one unrouted net.
 LOGMUST="ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=1"
 ALLOW_UNROUTED=1
 run_case reorder_disabled "" \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
-  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -viacost 0
+  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0
 
 # softwires: the same case with other nets' wires not obstacles routes all five, so the stranded net is blocked by
 #     contention rather than by its pins; the wires overlap, so the router's own check reports shorts.
@@ -584,7 +611,7 @@ LOGMUST="ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=0|SHORT (router or 
 ALLOW_SHORTS=1
 run_case softwires "REORDER_CONC_0.def" \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
-  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -viacost 0 -softwires
+  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -softwires
 
 # 22-25. argument-handling / error paths (cover main.cpp CLI parsing and the
 #     std::cerr diagnostics). Each asserts the expected message on stderr/err.log.
@@ -640,11 +667,15 @@ ALLOW_UNROUTED=1
 run_case reorder_reroute "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
-# 26a. the replay is the best attempt again: in both cases the best ordering is an early attempt's,
-#      routed before the attempt modes come on, and the replay runs after them (it was routed as a
-#      new attempt, modes on: another routing, which is the best one only by luck)
-replay_faithful reorder_replay reorder
+# 26a. the replay is the best attempt again: here the best ordering is the first attempt's, routed
+#      before the attempt modes come on, and the replay runs after them (it was routed as attempt 4,
+#      modes on: another routing, which is the best one only by luck)
+#      Case 20 has no replay to check: its last reorder pass is its best.
 replay_faithful reorder_reroute_replay reorder_reroute
+# 26b. and the replay costs no more than the attempt it repeats: a forward search the memo skips
+#      takes its reverse search with it when the first one had drained its region
+memo_keeps_drained reorder_reroute_memo reorder_reroute
+memo_keeps_drained reorder_memo reorder
 
 # 27. m2_pin_escape: a 2-pin net whose pins sit on M2 (not the bottom layer M1).
 #     The pin-escape SAT then builds a via-DOWN escape candidate (M2->M1), which
