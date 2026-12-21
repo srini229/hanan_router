@@ -1272,8 +1272,31 @@ void Module::route(Router::Router& router, const std::string& outdir)
     // if anything is open retry with adjacent-layer pin obstacles. Always starts
     // from a clean (snapshot-restored) state so attempts are independent.
     int attemptNo = 0;
-    auto attempt = [&]() -> int {
-      router.setAttemptNo(++attemptNo);
+    // What an attempt was routed under besides its net ordering: its number (the
+    // attempt modes come on by number), whether the RSMT corridors were still on,
+    // and the nets already retired. Routing an ordering again is the same routing
+    // only with all three as they were.
+    struct AttemptState {
+      int no{0};
+      bool rsmt{false};
+      std::set<Net*> hopeless;
+    };
+    auto stateOfNext = [&]() -> AttemptState {
+      AttemptState st;
+      st.no = attemptNo + 1;
+      st.rsmt = router.rsmtCorridor();
+      for (auto& n : _nets) if (n.second.hopeless()) st.hopeless.insert(&n.second);
+      return st;
+    };
+    // replay: route as that earlier attempt again, not as a new one
+    auto attempt = [&](const AttemptState* replay = nullptr) -> int {
+      if (replay) {
+        router.setAttemptNo(replay->no);
+        router.setRSMTCorridor(replay->rsmt);
+        for (auto& n : _nets) n.second.setHopeless(replay->hopeless.count(&n.second) > 0);
+      } else {
+        router.setAttemptNo(++attemptNo);
+      }
       // Open-net dumping (when enabled) must fire only on the LAST routing of this
       // attempt -- the adjacent-obstacle retry if it runs, else the base route --
       // so an open net gets exactly one debug LEF reflecting its final context.
@@ -1295,7 +1318,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
       // router has since confirmed it by routing nothing for N whole attempts.
       // Either alone is wrong often enough to cost nets -- barren-only retires
       // nets that route on attempt four, flagged-only has 44% precision here.
-      if (router.hopelessAfter() > 0) {
+      if (router.hopelessAfter() > 0 && !replay) {
         for (auto& n : _nets) {
           Net& v = n.second;
           if (v.excluded() || !v.routable() || v.hopeless()) continue;
@@ -1318,6 +1341,8 @@ void Module::route(Router::Router& router, const std::string& outdir)
     router.setDumpOpenNets(false);
 
     router.resetModuleExpansions();
+    AttemptState bestState = stateOfNext();   // the attempt the best result came from
+    AttemptState liveState = bestState;       // the attempt the live routes came from
     int bestUnrouted = attempt();
     const size_t baseExpansions = router.moduleExpansions();
 
@@ -1363,7 +1388,6 @@ void Module::route(Router::Router& router, const std::string& outdir)
       };
       std::map<OrderKey, NetsVec> tried;          // (mode, ordering) -> nets it left open
       NetsVec openNets = openTail();              // open nets of the latest ordering
-      NetsVec routedOrder = nets;                 // ordering the live routes came from
       tried[OrderKey(Router::Router::attemptMode(attemptNo), nets)] = openNets;
 
       std::mt19937 rng(0);
@@ -1420,36 +1444,42 @@ void Module::route(Router::Router& router, const std::string& outdir)
         }
 
         const OrderKey key = keyFor(nets);
+        liveState = stateOfNext();
         const int u = attempt();
-        routedOrder = nets;
         openNets = openTail();
         tried[key] = openNets;
         ++pass;
         COUT_AT(LogLevel::NET) << "  reorder pass " << pass << "/" << passes << " : "
              << u << " unrouted (best so far " << std::min(u, bestUnrouted) << ")\n";
-        if (u < bestUnrouted) { bestUnrouted = u; bestOrder = nets; stale = 0; }
+        if (u < bestUnrouted) { bestUnrouted = u; bestOrder = nets; bestState = liveState; stale = 0; }
         else if (++stale >= Router::Router::REORDER_STALE_LIMIT) {
           COUT_AT(LogLevel::NET) << "module " << _name << " : no improvement in "
                << stale << " pass(es); stopping at " << pass << "/" << passes << '\n';
           break;
         }
       }
-      const bool reroute = (routedOrder != bestOrder);
+      // The live routes are the best ones only if they came from the best attempt
+      // itself: the same ordering routed under a later attempt's modes is another
+      // routing (a public 72-transistor block: the best ordering left 6 nets open
+      // as attempt 2 and 8 when it was routed again as attempt 4).
+      const bool reroute = (liveState.no != bestState.no);
       nets = bestOrder;
       if (reroute) {
         COUT_AT(LogLevel::NET) << "module " << _name << " : re-routing with best ordering ("
              << bestUnrouted << " unrouted)\n";
-        attempt();
+        attempt(&bestState);
+        liveState = bestState;
       }
     }
 
     // Final-pass diagnostics: if any net is still open, reproduce the final
     // ordering once more with open-net dumping on, so only nets open in the FINAL
     // result get a debug LEF (pins/srcs/tgts/obstacles). 'nets' already holds the
-    // best (final) ordering, so this attempt is deterministic and identical.
+    // best (final) ordering, and the attempt is replayed as the one it came from,
+    // so this attempt is deterministic and identical.
     if (dumpOpen && countUnrouted() > 0) {
       router.setDumpOpenNets(true);
-      attempt();
+      attempt(&bestState);
       router.setDumpOpenNets(false);
     }
     router.setRSMTCorridor(rsmtOn);     // restore for sibling hierarchies

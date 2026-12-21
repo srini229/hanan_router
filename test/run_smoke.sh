@@ -147,6 +147,36 @@ same_defs() {
   fi
 }
 
+# replay_faithful <name> <case>
+# After a reorder search the router routes the block once more "with the best ordering". That is
+# only the best result again if it is routed the way the best attempt was: the same ordering AND the
+# same attempt mode (same-net tracing, boundary escapes, all pin polygons seeded come on from attempt
+# 3). Asserts, from a -v 1 log, that every such replay repeats an earlier attempt of its stage --
+# mode and ordering -- that left exactly the number of nets open the replay announces.
+replay_faithful() {
+  local name=$1 log="$OUTROOT/$2/route.log" out
+  out=$(awk '
+    /^ROUTING_ORDER attempt=1 phase=base/ && !expect { delete left; cur = "" }     # a new stage
+    /^ROUTING_ORDER .* phase=base/ {
+      key = $0; sub(/^ROUTING_ORDER attempt=[0-9]+ phase=base /, "", key)
+      if (expect) {
+        replays++
+        if (!(key in left)) bad = bad " replay-is-no-earlier-attempt(" want " unrouted);"
+        else if (left[key] != want) bad = bad " replay-of-an-attempt-with-" left[key] "-not-" want "-unrouted;"
+        expect = 0
+      } else cur = key
+    }
+    / has [0-9]+ unrouted net\(s\); promoting/ { for (i = 1; i <= NF; i++) if ($i == "has") left[cur] = $(i + 1) }
+    /^  reorder pass [0-9]+\/[0-9]+ : [0-9]+ unrouted/ { left[cur] = $5 }
+    /re-routing with best ordering \([0-9]+ unrouted\)/ { want = $0; sub(/.*\(/, "", want); sub(/ unrouted.*/, "", want); expect = 1 }
+    END { if (!replays) bad = bad " no-replay-in-the-log;"; print bad }' "$log" 2>&1)
+  if [ -z "$out" ]; then
+    echo "PASS $name"; PASS=$((PASS+1))
+  else
+    echo "FAIL $name :$out"; FAIL=$((FAIL+1)); ERRS="$ERRS$name:$out\n"
+  fi
+}
+
 # log_count_lt <name> <case-fewer> <case-more> <pattern> <field>
 # Asserts a numeric field summed over matching log lines is strictly smaller in
 # the first case than in the second -- e.g. fewer escape points seeded.
@@ -610,6 +640,11 @@ ALLOW_UNROUTED=1
 run_case reorder_reroute "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder_reroute.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_reroute_ndr.json
+# 26a. the replay is the best attempt again: in both cases the best ordering is an early attempt's,
+#      routed before the attempt modes come on, and the replay runs after them (it was routed as a
+#      new attempt, modes on: another routing, which is the best one only by luck)
+replay_faithful reorder_replay reorder
+replay_faithful reorder_reroute_replay reorder_reroute
 
 # 27. m2_pin_escape: a 2-pin net whose pins sit on M2 (not the bottom layer M1).
 #     The pin-escape SAT then builds a via-DOWN escape candidate (M2->M1), which
