@@ -318,6 +318,13 @@ shortest path *near* the mirror) where obstacles make an exact mirror impossible
 
 * If no axis is given it is **auto-detected**: the orientation (vertical or
   horizontal) and position are taken from the two nets' pin bounding-box centres.
+  Two nets that cover the same area (the two sides of an interdigitated load)
+  have nearly the same centre, and the axis found is then arbitrary: give the
+  axis where it is known.
+* Both nets of a pair are also kept clear of the **mirror image of the
+  obstacles** about the axis, so that the second net can follow the first's
+  mirror. A net this leaves open is routed again clear of the real obstacles
+  only (log: `left open clear of the mirrored obstacles`).
 * Symmetric-pair nets are always routed sequentially (`net1` before `net2`) and
   are never parallelized, regardless of `-threads`.
 * The guide is a soft bias, not a hard constraint, so a symmetric net never fails

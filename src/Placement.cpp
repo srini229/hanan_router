@@ -566,13 +566,19 @@ void Module::route(Router::Router& router, const std::string& outdir)
       }
       return out;
     };
-    auto netObstacles = [&](size_t i) -> Geom::LayerRects {
+    // A pair's net keeps clear of the obstacles' mirror image too, so that its partner can follow its own mirror
+    // image. That is a wish and not a rule: a net the mirror image leaves open is routed again without it
+    // (in routeBatch below), which is what withMirror = false is for.
+    auto mirrorsObstacles = [&](size_t i) -> bool {
+      return !nets[i]->isDetour() && nets[i]->routable() && searchBox(i).valid() && netToPair.count(nets[i]) > 0;
+    };
+    auto netObstacles = [&](size_t i, const bool withMirror = true) -> Geom::LayerRects {
       Geom::Rect box = searchBox(i);
       if (nets[i]->isDetour() || !nets[i]->routable() || !box.valid())
         return routeObstacles;
       Geom::LayerRects out = queryObs(box);
       auto pit = netToPair.find(nets[i]);
-      if (pit != netToPair.end()) {
+      if (withMirror && pit != netToPair.end()) {
         bool vert; int pos;
         resolveAxis(*pit->second, vert, pos);
         Geom::Rect mbox = mirrorRect(box, vert, pos);
@@ -1029,6 +1035,14 @@ void Module::route(Router::Router& router, const std::string& outdir)
         }
         nets[i]->route(router, routedSnapshot, unroutedSets[0], obsSets[0],
                        true, _uu, _bbox, _name);
+        // a pair's net that the obstacles' mirror image leaves open: once more, clear of the real obstacles only
+        // (a pair's net is always a batch of its own, so this is the one place)
+        if (nets[i]->unrouted() && mirrorsObstacles(i)) {
+          COUT_AT(LogLevel::NET) << "symmetric net : " << nets[i]->name()
+               << " is left open clear of the mirrored obstacles; routing it clear of the real obstacles only\n";
+          nets[i]->clearRoutes();
+          nets[i]->route(router, routedSnapshot, unroutedSets[0], netObstacles(i, false), true, _uu, _bbox, _name);
+        }
         if (guided) {
           double maxdev = 0, sumdev = 0; long cnt = 0;
           for (auto& l : nets[i]->routeShapes())

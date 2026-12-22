@@ -1291,6 +1291,15 @@ run_case symmetry_crossover_cut "" -v 1 -d $IN/magical/layers_m5hv.json -p $IN/m
   -l $IN/magical/comp/cell.lef -ndr $IN/magical/comp/ndr.json -uu 1000 -reorder 30
 shorts_clean symmetry_crossover_cut_shorts symmetry_crossover_cut magical/comp/cell.lef magical/layers_m5hv.json
 
+# 55d7. symmetry_mirror_fallback: X and Y of the GF180MCU demo latch with the nMOS guard ring, as the KLayout flow
+#       hands them over: a pair with no axis given, whose pins put it at H:18420, about which nothing mirrors. A
+#       pair's net is searched clear of the obstacles' mirror image too, and here the mirrored cuts of the pMOS
+#       block land on the nMOS pins: both nets stayed open through every ordering. A net the mirror leaves open
+#       is routed again clear of the real obstacles alone.
+LOGMUST="left open clear of the mirrored obstacles|ROUTE_SUMMARY module=TOP_CONC_0 nets=3 unrouted=0"
+run_case symmetry_mirror_fallback "" -v 1 -d $IN/sym_mirror/layers.json -p $IN/sym_mirror/netlist.json \
+  -l $IN/sym_mirror/cell.lef -ndr $IN/sym_mirror/ndr.json -uu 1000 -rsmt
+
 # 55e. samenet_*: MAGICAL placements (met4 cap, every layer bidirectional, -viacost 10); each design broke a
 #      same-net rule before its fix -- ota1 a stacked via's pad cross, ota3 gaps to its own shapes, leung_nmcnr
 #      boundary escapes left along their edge, leung_dfcfc2 a cut touching the tree's, hoilee_affc a pin pair
