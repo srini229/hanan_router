@@ -10,8 +10,12 @@
 set -e
 here=$(cd "$(dirname "$0")/../.." && pwd)
 out=$1; ver=${2:-0.1.0}
-lj=${3:-${HANAN_LAYERS_JSON:-/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json}}
+# the layer table: the third argument, else $HANAN_LAYERS_JSON, else the one in
+# the sky130-benchmarks tree at $SKY130_BENCH
+lj=${3:-${HANAN_LAYERS_JSON:-${SKY130_BENCH:+$SKY130_BENCH/bench/primitives/lib/sky130.layers.json}}}
 [ -n "$out" ] || { echo "usage: $0 <out> [version] [layers.json]" >&2; exit 1; }
+[ -n "$lj" ] || { echo "no layer table: give layers.json as the third argument, or set \$HANAN_LAYERS_JSON" >&2; exit 1; }
+[ -f "$lj" ] || { echo "layer table not found: $lj" >&2; exit 1; }
 rm -rf "$out"; mkdir -p "$out/pymacros" "$out/python" "$out/bin" "$out/tech"
 cp "$here"/klayout/pymacros/*.lym "$out/pymacros/"
 cp "$here"/klayout/salt/python/hanan_salt.py "$out/python/"

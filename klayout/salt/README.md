@@ -9,7 +9,10 @@ technology) still override the bundled files.
     klayout/salt/build_linux.sh            # on Linux: fully static x86-64 binary
     klayout/salt/build_macos.sh            # on a Mac: needs `brew install gcc boost`
     # copy each build into klayout/salt/build/<os-arch>/ on one machine, then
-    klayout/salt/make_grain.sh /tmp/grain/hanan_router 0.1.0
+    klayout/salt/make_grain.sh /tmp/grain/hanan_router 0.1.0 sky130.layers.json
+
+The last argument is the router's SKY130 layer table that goes into the package;
+left out, `$HANAN_LAYERS_JSON` names it.
 
 Try it without touching your own KLayout setup:
 
