@@ -32,6 +32,11 @@
 #      (property errors count as a failure) and why
 import importlib, os, shutil, subprocess, sys
 import pya
+try:  # Salt install: use the bundled router, helpers and layer table (hanan_salt.py)
+    import hanan_salt
+    hanan_salt.setup()
+except ImportError:
+    pass
 
 
 def _find_bindir():

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<salt-grain>
+ <name>hanan_router</name>
+ <token/>
+ <hidden>false</hidden>
+ <version>@VERSION@</version>
+ <api-version>0.28</api-version>
+ <title>hanan_router: designer-guided analog routing</title>
+ <doc>Routes nets of an open layout from inside KLayout: draw a corridor (a Path on layer 996/0) and the router returns a design-rule-correct route that follows it. Menu entries appear under Sky130; open the layout in editor mode. Bundled router builds: @PLATFORMS@. Ships the SKY130 layer table; set HANAN_LAYERS_JSON for another technology, or HANAN_ROUTER_DIR to use your own build.</doc>
+ <doc-url/>
+ <url/>
+ <license>Boost Software License 1.0</license>
+ <author/>
+ <author-contact/>
+ <authored-time/>
+ <installed-time/>
+ <icon/>
+ <screenshot/>
+ <depends/>
+</salt-grain>

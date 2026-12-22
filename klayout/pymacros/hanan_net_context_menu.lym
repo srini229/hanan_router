@@ -34,6 +34,11 @@
 
 import importlib, os, shutil, sys
 import pya
+try:  # Salt install: use the bundled router, helpers and layer table (hanan_salt.py)
+    import hanan_salt
+    hanan_salt.setup()
+except ImportError:
+    pass
 
 ITEMS = (("Route Selected Nets", "route"),
          ("Delete Routing of Selected Nets", "delete"))
