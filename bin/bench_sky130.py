@@ -14,8 +14,8 @@ binary plus the deltas.
     bin/bench_sky130.py --baseline /old/hanan_router --rsmt --out cmp.md --html cmp.html
     bin/bench_sky130.py --only mfb_biquad,ring_vco --extra "-reorder 10"
 
-The benchmark tree is taken from --bench, else $SKY130_BENCH, else the
-default below. Per-circuit logs go under --workdir (default: a temp dir).
+The benchmark tree is taken from --bench, else $SKY130_BENCH, else a
+sky130-benchmarks checkout next to this repository. Per-circuit logs go under --workdir (default: a temp dir).
 """
 import argparse
 import os
@@ -27,7 +27,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
-DEFAULT_BENCH = "/data1/scratch/sky130-benchmarks"
+DEFAULT_BENCH = os.path.join(os.path.dirname(REPO), "sky130-benchmarks")
 
 
 def find_circuits(bench, only):

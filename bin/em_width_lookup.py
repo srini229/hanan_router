@@ -23,6 +23,7 @@ direction would narrow which layers are even candidates for a given
 net's path, no direction filtering happens here.
 """
 import json
+import os
 
 EM_MA_PER_UM = {
     # layer: estimated DC electromigration current-density limit, mA/um
@@ -33,7 +34,9 @@ EM_MA_PER_UM = {
     "M5": 2.30,
 }
 
-LAYERS_JSON = "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json"
+# the sky130 layer table of this checkout
+LAYERS_JSON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "tech", "sky130.layers.json")
 
 
 def min_widths_um(layers_json=LAYERS_JSON):

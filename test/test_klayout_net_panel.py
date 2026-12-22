@@ -15,6 +15,7 @@ import klayout.db as db
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "bin"))
 import klayout_autocomplete as ka  # noqa: E402
+SKY130_LAYERS = os.path.join(HERE, "..", "tech", "sky130.layers.json")
 
 LAYERS = {"Abstraction": [
     {"Layer": "M1", "GdsLayerNo": 68, "GdsDatatype": {"Draw": 20, "Pin": 5, "Label": 5, "Blockage": 6},
@@ -304,7 +305,7 @@ class MinAreaFill(unittest.TestCase):
         self.assertEqual(len(tagged), 1)
 
     def test_min_areas_come_from_layers_json(self):
-        areas = ka.load_min_areas("/data1/scratch/signal_flow_placer/bench/primitives/lib/sky130.layers.json")
+        areas = ka.load_min_areas(SKY130_LAYERS)
         self.assertEqual(areas["M3"], 240000)
         self.assertEqual(areas["M1"], 83000)
 
@@ -383,6 +384,6 @@ class RegularizeCuts(unittest.TestCase):
         self.assertEqual(out, [("M1", 2080, 8580, 2340, 8930), ("V1", 2135, 8680, 2285, 8830), ("V1", 100, 100, 250, 250)])
 
     def test_cut_sizes_come_from_layers_json(self):
-        ka.load_layers("/data1/scratch/signal_flow_placer/bench/primitives/lib/sky130.layers.json")
+        ka.load_layers(SKY130_LAYERS)
         self.assertEqual(ka.cut_sizes()["V1"], (150, 150))
         self.assertEqual(ka.cut_sizes()["V2"], (200, 200))

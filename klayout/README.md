@@ -50,7 +50,7 @@ from:
 the router binary (`<dir>/bin/` or `<dir>/`).
 
 `$HANAN_LAYERS_JSON` names the technology's layers.json (the file `-d` takes);
-it defaults to the sky130 one used by the benchmarks.
+it defaults to `tech/sky130.layers.json` of the checkout the helpers are in.
 
 Set these where KLayout will see them, e.g. in the shell that starts it, or a
 wrapper:

@@ -81,8 +81,9 @@ try:
 except ImportError:
     ka = na = None
 
-LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
-    "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
+# $HANAN_LAYERS_JSON, else the sky130 table of the checkout the helpers are in
+LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON") or (
+    os.path.join(os.path.dirname(bindir), "tech", "sky130.layers.json") if bindir else "")
 
 
 class NetPanel(QWidget):

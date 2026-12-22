@@ -37,8 +37,6 @@ import pya
 
 ITEMS = (("Route Selected Nets", "route"),
          ("Delete Routing of Selected Nets", "delete"))
-LAYERS_JSON = os.environ.get("HANAN_LAYERS_JSON",
-    "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json")
 
 
 def _router():
@@ -59,6 +57,15 @@ def _bindir(router_bin):
         rd = os.path.dirname(router_bin)
         cands += [os.path.join(rd, "bin"), rd]
     return next((c for c in cands if os.path.isfile(os.path.join(c, "klayout_net_actions.py"))), None)
+
+
+def _layers_json():
+    """$HANAN_LAYERS_JSON, else the sky130 table of the checkout the helpers are in."""
+    lj = os.environ.get("HANAN_LAYERS_JSON")
+    if lj:
+        return lj
+    bindir = _bindir(_router())
+    return os.path.join(os.path.dirname(bindir), "tech", "sky130.layers.json") if bindir else ""
 
 
 def _net_actions():
@@ -95,17 +102,18 @@ def _run(action):
         _warn("Nets", "klayout_net_actions.py not found: set $HANAN_ROUTER_DIR "
                                "to the hanan_router checkout.")
         return
-    if not os.path.isfile(LAYERS_JSON):
-        _warn("Nets", f"layers.json not found at {LAYERS_JSON} -- set "
+    layers_json = _layers_json()
+    if not os.path.isfile(layers_json):
+        _warn("Nets", f"layers.json not found at {layers_json} -- set "
                                "$HANAN_LAYERS_JSON.")
         return
     view = pya.LayoutView.current()
     cv = view.active_cellview() if view is not None else None
     nets = []
     if cv is not None and cv.is_valid():
-        nets, _unresolved = na.nets_of_selection(cv.layout(), cv.cell, LAYERS_JSON,
+        nets, _unresolved = na.nets_of_selection(cv.layout(), cv.cell, layers_json,
                                                  na.picks_from_view(view, cv.index()))
-    na.gui_run(action, nets, router_bin, LAYERS_JSON)
+    na.gui_run(action, nets, router_bin, layers_json)
 
 
 def _popup():
