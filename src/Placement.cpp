@@ -1282,6 +1282,230 @@ void Module::route(Router::Router& router, const std::string& outdir)
       return c;
     };
 
+    // ---- rip-up and re-route (-ripup): mend the live routes where a net-ordering pass would route the whole block
+    // again. A net left open is first routed on trial as if the other nets' wires were not there; their pins, the
+    // wires right at those pins and the wires of the nets that may not move stay obstacles. The nets the trial
+    // crosses are ripped up and routed again around it, each by this same means if it must be. Unless that leaves
+    // fewer nets open, all of it is put back, so a rip-up never loses a net.
+    // Measured on a public 72-transistor block (5 nets open after the first route): 3 levels and 2 retries close 4
+    // of them, 4 and 3 all 5.
+    static const int RIPUP_DEPTH = 4;          // a ripped-up net may rip up others in its turn, this many levels down
+    static const int RIPUP_RETRIES = 3;        // further trials of one net, each going around the net the last one lost
+    auto ripup = [&]() -> int {
+      const int rounds = router.ripupRounds();
+      if (rounds <= 0 || router.softWires()) return 0;
+      const size_t pinned0 = _routeorder.size();
+      const int lo = router.minLayer(), top = router.topMetalLayer();
+      // what two nets' shapes on a layer, metal or cut, must keep between them: the larger of the spacing the
+      // router packs at and the one its own check asks for
+      auto spaceOf = [&](const int z) {
+        return std::max(std::max(router.baseSpaceX(z), router.baseSpaceY(z)),
+                        std::max(router.drcSpaceX(z), router.drcSpaceY(z)));
+      };
+      // a net of the order file, of a symmetric pair or with nothing to route stays as it is
+      auto movable = [&](const size_t i) {
+        return i >= pinned0 && !nets[i]->excluded() && nets[i]->routable() && !nets[i]->isDetour()
+            && !nets[i]->hopeless() && !symNets.count(nets[i]) && !selfSymOf.count(nets[i]);
+      };
+      auto othersOf = [&](const size_t i) -> Geom::LayerRects {     // all that net i keeps clear of for real
+        Geom::LayerRects o;
+        for (size_t k = 0; k < nets.size(); ++k) {
+          if (k == i) continue;
+          Geom::MergeLayerRects(o, nets[k]->pinSnapshotShapes());
+          Geom::MergeLayerRects(o, nets[k]->routeShapes());
+        }
+        return o;
+      };
+      // The part of net k's route that leaves its pins: all of it within a pitch of a pin. A trial may cross k's
+      // wire where k can go over or round it, but not there: with its escape gone k would have no route at all.
+      auto pinEscapes = [&](const size_t k) -> Geom::LayerRects {
+        Geom::LayerRects out;
+        const Geom::LayerRects& wires = nets[k]->routeShapes();
+        if (wires.empty()) return out;
+        auto pitchOf = [&](const int z) {
+          return (z >= lo && z <= top) ? std::max(router.baseWidthX(z), router.baseWidthY(z)) + spaceOf(z) : 0;
+        };
+        for (const auto& lp : nets[k]->pinSnapshotShapes()) {
+          const int margin = std::max(pitchOf(lp.first), pitchOf(lp.first + 1));
+          for (const auto& p : lp.second) {
+            const Geom::Rect near = p.bloatby(margin);
+            for (const auto& lw : wires)
+              for (const auto& r : lw.second) {
+                if (!near.overlaps(r)) continue;
+                out[lw.first].emplace_back(std::max(r.xmin(), near.xmin()), std::max(r.ymin(), near.ymin()),
+                                           std::min(r.xmax(), near.xmax()), std::min(r.ymax(), near.ymax()));
+              }
+          }
+        }
+        return out;
+      };
+      // whether net `own`'s shapes a come within a spacing of the shapes b on any layer
+      auto crosses = [&](const Net* own, const Geom::LayerRects& a, const Geom::LayerRects& b) {
+        for (const auto& la : a) {
+          const auto itb = b.find(la.first);
+          if (itb == b.end()) continue;
+          const int sp = std::max(spaceOf(la.first), own->ndrSpace(la.first));
+          for (const auto& ra : la.second) {
+            const Geom::Rect grown = ra.bloatby(sp);
+            for (const auto& rb : itb->second)
+              if (grown.overlaps(rb, true)) return true;
+          }
+        }
+        return false;
+      };
+      // routed again, a net is offered the tracks of the route it had (or of its trial): the grid the obstacles
+      // give now need not hold them, and without them a path that is still clear can go unseen
+      auto routeNet = [&](const size_t i, const Geom::LayerRects& keepClear, const Geom::LayerRects* tracks = nullptr,
+                          const bool openOnly = false) {
+        static const Geom::LayerRects none;
+        std::set<int> xs, ys;
+        if (tracks)
+          for (const auto& l : *tracks)
+            for (const auto& r : l.second) { xs.insert(r.xcenter()); ys.insert(r.ycenter()); }
+        router.setNetName(nets[i]->name());
+        applyDebug(router, i);
+        if (!openOnly) nets[i]->clearRoutes();
+        nets[i]->setGridLines(&xs, &ys);
+        nets[i]->setQuick(true);
+        if (openOnly) nets[i]->routeOpenOnly(router, keepClear, none, netObstacles(i), _uu, _bbox, _name);
+        else nets[i]->route(router, keepClear, none, netObstacles(i), true, _uu, _bbox, _name);
+        nets[i]->setQuick(false);
+        nets[i]->setGridLines(nullptr, nullptr);
+      };
+      const size_t exp0 = router.moduleExpansions();
+      // -reorderbudget bounds the rip-up of one attempt too (0: unbounded). A net-ordering pass costs a whole
+      // route of the block and starts from nothing; the same expansions spent here start from the route there is.
+      const size_t budget = router.reorderBudget() > 0 ? static_cast<size_t>(router.reorderBudget()) : 0;
+      // one net's rip-up may use a share of it only: a net that takes many nets with it and still fails must not
+      // leave the others, most of them closed for a fraction of that, without their turn
+      size_t netExp0 = exp0, netBudget = 0;
+      auto spent = [&]() {
+        return budget > 0 && (router.moduleExpansions() - exp0 > budget
+                              || (netBudget > 0 && router.moduleExpansions() - netExp0 > netBudget));
+      };
+      auto allSpent = [&]() { return budget > 0 && router.moduleExpansions() - exp0 > budget; };
+      // every net is written down here before it is changed, so that a rip-up that does not pay is undone in full
+      std::vector<std::pair<size_t, Net::RouteState>> journal;
+      auto touch = [&](const size_t k) { journal.emplace_back(k, nets[k]->saveRoutes()); };
+      auto rollback = [&](const size_t mark) {
+        while (journal.size() > mark) {
+          nets[journal.back().first]->restoreRoutes(journal.back().second);
+          journal.pop_back();
+        }
+      };
+      std::set<size_t> placed;                 // nets the rip-up under way has put down: the rest go around them
+      std::set<const Net*> pinLimited;         // no path even through the other nets' wires
+      // Net i, open or ripped up, is routed as if the wires of the nets that may still move were not there; those it
+      // crosses are ripped up and routed again around it, each by this same means if it must be, `depth` levels
+      // down. Where one of them cannot be, net i is tried again going around that one. On false nothing is changed.
+      std::function<bool(size_t, int)> close = [&](const size_t i, const int depth) -> bool {
+        Net* v = nets[i];
+        const std::string indent(2 * placed.size(), ' ');
+        const size_t mark = journal.size();
+        std::set<size_t> around;               // nets that could not be routed again with this one in their way
+        bool keepEscapes = true;               // first with the other nets' ways out of their pins left alone
+        for (int tries = 0; tries <= RIPUP_RETRIES && !spent(); ) {
+          Geom::LayerRects hard;
+          for (size_t k = 0; k < nets.size(); ++k) {
+            if (k == i) continue;
+            Geom::MergeLayerRects(hard, nets[k]->pinSnapshotShapes());
+            if (!movable(k) || placed.count(k) || around.count(k)) Geom::MergeLayerRects(hard, nets[k]->routeShapes());
+            else if (keepEscapes) Geom::MergeLayerRects(hard, pinEscapes(k));
+          }
+          touch(i);
+          // only the connections it lacks: the wires it has were laid clear of everything and cross no one
+          const Geom::LayerRects before = v->routeShapes();
+          routeNet(i, hard, nullptr, true);
+          if (v->unrouted()) {
+            rollback(mark);
+            if (keepEscapes && around.empty()) { keepEscapes = false; continue; }
+            COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << ' ' << indent << "net=" << v->name()
+                 << " : no path even through the other nets' wires\n";
+            if (placed.empty() && around.empty()) pinLimited.insert(v);
+            return false;
+          }
+          // The trial stays as this net's route: it kept clear of every pin and fixed wire as it was found, and
+          // the nets it came within a spacing of are the ones ripped up now. (Routing it once more against what is
+          // left can fail on a path that is clear: the grid then no longer holds the trial's tracks.)
+          Geom::LayerRects added;
+          for (const auto& l : v->routeShapes()) {
+            const auto itb = before.find(l.first);
+            for (const auto& r : l.second) {
+              bool old = false;
+              if (itb != before.end())
+                for (const auto& b : itb->second) if (b.contains(r)) { old = true; break; }
+              if (!old) added[l.first].push_back(r);
+            }
+          }
+          std::vector<size_t> victims;
+          std::string names;
+          for (size_t k = 0; k < nets.size(); ++k) {
+            if (k == i || !movable(k) || placed.count(k) || !crosses(v, added, nets[k]->routeShapes())) continue;
+            victims.push_back(k);
+            names += (names.empty() ? "" : ", ") + nets[k]->name();
+          }
+          COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << ' ' << indent << "net=" << v->name()
+               << " : its path crosses " << victims.size() << " net(s)" << (names.empty() ? "" : " : " + names) << '\n';
+          if (victims.empty()) return true;
+          if (depth <= 0) { rollback(mark); return false; }
+          std::vector<Geom::LayerRects> had;
+          std::vector<char> wasOpen;
+          for (const size_t k : victims) {
+            touch(k);
+            had.push_back(nets[k]->routeShapes());
+            wasOpen.push_back(nets[k]->unrouted() ? 1 : 0);
+            nets[k]->clearRoutes();
+          }
+          placed.insert(i);
+          size_t lost = nets.size();
+          for (size_t vi = 0; vi < victims.size() && lost == nets.size(); ++vi) {
+            const size_t k = victims[vi];
+            routeNet(k, othersOf(k), &had[vi]);
+            // a net that was open before is no loss if it stays open; one that was routed has to route again
+            if (nets[k]->unrouted() && !wasOpen[vi] && !close(k, depth - 1)) lost = k;
+          }
+          placed.erase(i);
+          if (lost == nets.size()) return true;
+          rollback(mark);
+          COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << ' ' << indent << "net=" << v->name() << " : "
+               << nets[lost]->name() << " does not route with it in place; put back\n";
+          around.insert(lost);
+          ++tries;
+        }
+        return false;
+      };
+      const int openAtStart = countUnrouted();
+      int roundsRun = 0;
+      for (int round = 0; round < rounds && !allSpent(); ++round) {
+        std::vector<size_t> open;
+        for (size_t i = 0; i < nets.size(); ++i)
+          if (movable(i) && nets[i]->unrouted() && !pinLimited.count(nets[i])) open.push_back(i);
+        if (open.empty()) break;
+        ++roundsRun;
+        bool progress = false;
+        for (const size_t i : open) {
+          if (!nets[i]->unrouted()) continue;      // routed in passing, as a net another one crossed
+          if (allSpent()) break;
+          journal.clear();
+          netExp0 = router.moduleExpansions();
+          netBudget = budget / std::max<size_t>(4, open.size());
+          if (!close(i, RIPUP_DEPTH)) continue;
+          progress = true;
+          std::set<size_t> moved;
+          for (const auto& j : journal) if (j.first != i) moved.insert(j.first);
+          COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << " net=" << nets[i]->name() << " : routed, and "
+               << moved.size() << " net(s) routed again around it\n";
+        }
+        if (!progress) break;
+      }
+      const int closed = openAtStart - countUnrouted();
+      if (openAtStart > 0)
+        COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << " : closed " << closed << " of " << openAtStart
+             << " open net(s) in " << roundsRun << " round(s), "
+             << router.moduleExpansions() - exp0 << " expansions" << (allSpent() ? " (its budget)" : "") << '\n';
+      return closed;
+    };
+
     // one full routing attempt on the current 'nets' ordering: route once, and
     // if anything is open retry with adjacent-layer pin obstacles. Always starts
     // from a clean (snapshot-restored) state so attempts are independent.
@@ -1317,11 +1541,23 @@ void Module::route(Router::Router& router, const std::string& outdir)
       const bool wantDump = router.dumpOpenNets();
       router.setDumpOpenNets(false);
       for (auto& n : _nets) n.second.clearRoutes();
-      if (routeAllNets(false)) {
+      // where the rip-up closed a net, the route it mended is kept and mended further by the passes that follow;
+      // routing the block again with adjacent-layer pin obstacles is for a route it could do nothing with
+      if (routeAllNets(false) && ripup() == 0 && countUnrouted() > 0) {
         COUT_AT(LogLevel::NET) << "module " << _name << " has unrouted nets; retrying with adjacent-layer pin obstacles\n";
+        // with -ripup the mended base route is kept if the retry, mended too, does no better
+        const bool mending = router.ripupRounds() > 0;
+        const int baseOpen = countUnrouted();
+        std::vector<std::pair<Net*, Net::RouteState>> baseRoutes;
+        if (mending) for (auto& n : _nets) baseRoutes.emplace_back(&n.second, n.second.saveRoutes());
         for (auto& n : _nets) n.second.clearRoutes();
         router.setDumpOpenNets(wantDump);
-        routeAllNets(true);
+        if (routeAllNets(true)) ripup();
+        if (mending && countUnrouted() >= baseOpen) {
+          COUT_AT(LogLevel::NET) << "module " << _name << " : the retry leaves " << countUnrouted() << " net(s) open against "
+               << baseOpen << "; keeping the first route\n";
+          for (auto& b : baseRoutes) b.first->restoreRoutes(b.second);
+        }
       }
       router.setDumpOpenNets(wantDump);
       // A net that has not laid a single wire in this many whole attempts is not

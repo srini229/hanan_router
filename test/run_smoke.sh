@@ -613,6 +613,17 @@ run_case softwires "REORDER_CONC_0.def" \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -softwires
 
+# ripup: the same case with -reorder 0 -ripup 4. The first route leaves two nets open (the retry with adjacent-layer
+#     pin obstacles, which reorder_disabled above ends on, closes one of them). Each is closed by routing it as if
+#     the other nets' wires were not there, ripping up the nets it then crosses and routing those again around it:
+#     no retry, no net-ordering pass and no later stage, which LOGNOT holds. LOGMUST holds the rip-up's own report.
+LOGMUST="RIPUP module=REORDER_CONC_0 : closed 2 of 2 open net|ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=0|Effective settings .* -ripup 4"
+LOGNOT="promoting blocked nets up the routing order|re-routing with corner pin-escape points|re-routing with via-pad halo grid lines|retrying with adjacent-layer pin obstacles"
+NETROUTED="N0|N1|N2|N3|N4"
+run_case ripup "REORDER_CONC_0.def" -v 1 \
+  -d $IN/layers.json -p $IN/reorder.netlist.json \
+  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -ripup 4
+
 # 22-25. argument-handling / error paths (cover main.cpp CLI parsing and the
 #     std::cerr diagnostics). Each asserts the expected message on stderr/err.log.
 cli_check usage_no_args   "usage :"                                       # argc<=1 -> usage text

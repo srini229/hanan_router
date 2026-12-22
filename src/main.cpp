@@ -14,6 +14,8 @@ int main(int argc, char* argv[])
     std::cerr << "usage : " << argv[0] << "\n\t-d <layers.json>\n\t-p <netlist.json> (netlist and placement)\n\t-l <lef file>\n"
       << "\t-s <lef scaling>\n\t-uu <user units scaling>\n\t-ndr <ndr constraints.json> -o <output dir> -r <precision>\n"
       << "\t-reorder <N> (alternate net-ordering passes when nets remain unrouted; default 10)\n"
+      << "\t-ripup <N> (up to N rounds of rip-up and re-route on the nets an attempt leaves open: each is routed as if\n"
+      << "\t    the other nets' wires were not there, the nets it crosses are ripped up and routed again around it; default 0, off)\n"
       << "\t-maxexp <N> (A* node-expansion budget per search stage; default 100000)\n"
       << "\t-escapepitch <N> (thin pin-escape points to one per N wire pitches; 0 keeps them all; default 1)\n"
       << "\t-reorderbudget <N> (cap a block's reorder passes so base-route expansions x passes stays under N; 0 uncapped; default 15000000)\n"
@@ -117,6 +119,15 @@ int main(int argc, char* argv[])
       CERR << "invalid -reorder value '" << rp << "', using default 10" << std::endl;
     }
   }
+  const std::string ru = parseArgs(argc, argv, "-ripup");
+  if (!ru.empty()) {
+    try {
+      const int n = std::stoi(ru);
+      hrdb.setRipupRounds(n < 0 ? 0 : n);
+    } catch (const std::exception& e) {
+      CERR << "invalid -ripup value '" << ru << "', using default 0" << std::endl;
+    }
+  }
   const std::string me = parseArgs(argc, argv, "-maxexp");
   if (!me.empty()) {
     try {
@@ -200,6 +211,7 @@ int main(int argc, char* argv[])
        << " -r " << Router::Router::_precision
        << " -sep " << SEPARATOR
        << " -reorder " << hrdb.reorderPasses()
+       << (hrdb.ripupRounds() ? " -ripup " + std::to_string(hrdb.ripupRounds()) : "")
        << " -maxexp " << hrdb.maxExpansions()
        << " -escapepitch " << hrdb.escapePitchMul()
        << " -reorderbudget " << hrdb.reorderBudget()

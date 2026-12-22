@@ -511,7 +511,9 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     Geom::LayerRects keepoutWalls;
     // a drawn corridor applies with or without -rsmt
     const int corridorPitchBase = (_corridorPitch > 0) ? _corridorPitch : RSMT_CORRIDOR_PITCHES;
-    if (router.rsmtCorridor() || !_corridorTopology.empty()) {
+    // a rip-up's routes (setQuick) are always held to a corridor: they are tried many times over and most fail, and
+    // nothing else bounds a search through wires that are priced and not forbidden
+    if (router.rsmtCorridor() || !_corridorTopology.empty() || _quick) {
       keepoutWalls = buildKeepout(corridorPitchBase, &_corridor, &_corridorEdges);
     }
     // NDR "corridor_guide_weight": install the drawn polyline as the router's
@@ -603,6 +605,8 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     }
     // installed after each clearObstacles(true), which also drops the seeds
     auto installNetExtra = [&]() {
+      if (_gridX) for (const int x : *_gridX) router.addZoneLineX(x);
+      if (_gridY) for (const int y : *_gridY) router.addZoneLineY(y);
       if (capExtra.empty() && zoneWeight <= 0) return;
       router.setNetExtraCost(capExtra, zoneFull, zoneHalf, zoneWeight);
       for (const int x : zoneSeedX) router.addZoneLineX(x);
@@ -747,8 +751,10 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
           return router.findSol();
         };
         // per net: corridor_pitch may override the base
-        const int RETRY_PITCH_MULS[] = {
-          corridorPitchBase * 2, corridorPitchBase * 4, corridorPitchBase * 8};
+        // a rip-up's route gets one wider corridor and is never let loose
+        const std::vector<int> RETRY_PITCH_MULS = _quick
+            ? std::vector<int>{corridorPitchBase * 4}
+            : std::vector<int>{corridorPitchBase * 2, corridorPitchBase * 4, corridorPitchBase * 8};
         bool widened = false;
         for (const int mul : RETRY_PITCH_MULS) {
           Geom::Rects widerBands;
@@ -758,9 +764,9 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
           sol = retryAttempt(wider, "margin" + std::to_string(mul), widerBands);
           if (router.lastSolutionFound()) { widened = true; break; }
         }
-        if (!widened) {
+        if (!widened && !_quick) {
           COUT_AT(LogLevel::NET) << "RSMT corridor still blocks " << port1->name() << " -> " << port2->name()
-               << " at " << RETRY_PITCH_MULS[2] << " pitch margin; routing this pair unconstrained\n";
+               << " at " << RETRY_PITCH_MULS.back() << " pitch margin; routing this pair unconstrained\n";
           sol = retryAttempt(Geom::LayerRects(), "unconstrained", Geom::Rects());
         }
       }
@@ -832,6 +838,11 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     }
   }
   if (corridorGuided) router.clearGuide();
+  // a corridor the rip-up alone asked for bounded the search and is not the net's to show (the DEF draws them)
+  if (_quick && !router.rsmtCorridor() && _corridorTopology.empty()) {
+    _corridor.clear();
+    _corridorEdges.clear();
+  }
   // Final-pass diagnostics: if this net was left open, dump a debug LEF holding
   // its pins (the sources/targets) and the three obstacle sets the A* search
   // faced (routed nets, unrouted-net pins, module obstacles) so the blockage can

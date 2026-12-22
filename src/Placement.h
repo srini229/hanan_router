@@ -144,6 +144,9 @@ class Net {
     mutable long _rsmtlen{-1};      // Steiner tree length over the pin centres
     mutable long _mstlen{-1};       // the MST Borah started from, for comparison
     long _wirelen{0};               // routed metal centreline length
+    bool _quick{false};                                    // see setQuick
+    const std::set<int>* _gridX{nullptr};                 // see setGridLines
+    const std::set<int>* _gridY{nullptr};
   public:
     Net(const std::string& name) : _name{name}, _bbox{}, _unroute{1}, _exclude{0}, _detour{0}, _driver{} {}
     ~Net()
@@ -243,6 +246,44 @@ class Net {
         ps.first->setShapes(ps.second);
       }
     }
+    // A net's routing as it stands, to put back if a rip-up does not pay: the wires, and the ports that hold them too.
+    // Covers the ports snapshotRoutes() saw, so not a net with a temporary virtual pin (a symmetric pair's).
+    struct RouteState {
+      Geom::LayerRects shapes, withPins;
+      long wirelen{0};
+      Geom::Rect bbox;
+      bool unroute{true};
+      std::vector<std::string> openwires;
+      std::vector<Geom::LayerRects> ports;
+    };
+    RouteState saveRoutes() const
+    {
+      RouteState s;
+      s.shapes = _routeshapes; s.withPins = _routeshapeswithpins; s.wirelen = _wirelen; s.bbox = _bbox;
+      s.unroute = _unroute ? true : false; s.openwires = _openwires;
+      s.ports.reserve(_pinSnapshot.size());
+      for (auto& ps : _pinSnapshot) s.ports.push_back(ps.first->shapes());
+      return s;
+    }
+    void restoreRoutes(const RouteState& s)
+    {
+      _routeshapes = s.shapes; _routeshapeswithpins = s.withPins; _wirelen = s.wirelen; _bbox = s.bbox;
+      _unroute = s.unroute ? 1 : 0; _openwires = s.openwires;
+      for (size_t i = 0; i < _pinSnapshot.size() && i < s.ports.size(); ++i) _pinSnapshot[i].first->setShapes(s.ports[i]);
+    }
+    // Route the connections still open and leave the wires there are: route() then starts from the ports as they
+    // stand, which hold those wires, so a connection already made is found at once and adds nothing.
+    void routeOpenOnly(Router::Router& r, const Geom::LayerRects& l1, const Geom::LayerRects& l2, const Geom::LayerRects& l3, const int uu, const Geom::Rect& bbox, const std::string& modname)
+    {
+      const long len = _wirelen;
+      route(r, l1, l2, l3, true, uu, bbox, modname);
+      _wirelen += len;
+    }
+    // Rip-up's routes: held to the net's Steiner corridor, widened once, and given up after that.
+    void setQuick(const bool b) { _quick = b; }
+    // Grid lines the next route() calls must have, beside those the obstacles give: the tracks of a route found on
+    // another grid (the trial's, or the one a ripped-up net had), which this grid need not hold. nullptr turns it off.
+    void setGridLines(const std::set<int>* xs, const std::set<int>* ys) { _gridX = xs; _gridY = ys; }
     void update()
     {
       for (auto virt : {true, false}) {
@@ -259,6 +300,8 @@ class Net {
       }
     }
     long wirelength() const { return _wirelen; }
+    // this net's own spacing rule on a layer (NDR), 0 where it has none
+    int ndrSpace(const int z) const { auto it = _ndrspaces.find(z); return it == _ndrspaces.end() ? 0 : it->second; }
     // a route drawn elsewhere (a symmetric partner's mirror), installed as this net's own
     void setRoute(const Geom::LayerRects& sol, const long wirelen)
     {

@@ -664,6 +664,7 @@ class Router {
     bool _usepinwidth{false}, _debugplot{false};
     bool _useWidePatternBound{false};
     int _reorderPasses{10};
+    int _ripupRounds{0};           // -ripup: rounds of rip-up and re-route on the nets an attempt leaves open; 0 off
     long long _reorderBudget{15000000};
     int _threads{1};
     bool _rsmtcorridor{false};
@@ -1222,6 +1223,8 @@ class Router {
     bool debug() const { return _debugplot; }
     void setReorderPasses(const int n) { _reorderPasses = n; }
     int reorderPasses() const { return _reorderPasses; }
+    void setRipupRounds(const int n) { _ripupRounds = n; }
+    int ripupRounds() const { return _ripupRounds; }
     // A* node-expansion budget per search stage. Searches that fail burn the whole
     // budget, so the cap trades runtime against nets the search would have closed
     // had it been allowed to keep going.

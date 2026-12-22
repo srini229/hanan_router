@@ -3305,6 +3305,12 @@ unsigned long long Router::searchKey(const int pass) const
   for (const auto& v : {_ndrwidthx, _ndrwidthy, _ndrspacex, _ndrspacey}) {
     for (const int n : v) mix(n);
   }
+  // grid lines given from outside (a coupling zone's edges, the tracks handed to a net routed again): as with the
+  // halo lines, the obstacles are the same with and without them and the problem is not
+  for (const auto* c : {&_zoneXCoords, &_zoneYCoords}) {
+    mix(static_cast<long long>(c->size()));
+    for (const int n : *c) mix(n);
+  }
   for (const auto& l : _tobstacles) {
     mix(l.first);
     mix(static_cast<long long>(l.second.size()));
