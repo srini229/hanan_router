@@ -257,12 +257,13 @@ class Net {
       bool unroute{true};
       std::vector<std::string> openwires;
       std::vector<Geom::LayerRects> ports;
+      std::vector<Router::WireSeg> wiresegs;
     };
     RouteState saveRoutes() const
     {
       RouteState s;
       s.shapes = _routeshapes; s.withPins = _routeshapeswithpins; s.wirelen = _wirelen; s.bbox = _bbox;
-      s.unroute = _unroute ? true : false; s.openwires = _openwires;
+      s.unroute = _unroute ? true : false; s.openwires = _openwires; s.wiresegs = _wiresegs;
       s.ports.reserve(_pinSnapshot.size());
       for (auto& ps : _pinSnapshot) s.ports.push_back(ps.first->shapes());
       return s;
@@ -270,7 +271,7 @@ class Net {
     void restoreRoutes(const RouteState& s)
     {
       _routeshapes = s.shapes; _routeshapeswithpins = s.withPins; _wirelen = s.wirelen; _bbox = s.bbox;
-      _unroute = s.unroute ? 1 : 0; _openwires = s.openwires;
+      _unroute = s.unroute ? 1 : 0; _openwires = s.openwires; _wiresegs = s.wiresegs;
       for (size_t i = 0; i < _pinSnapshot.size() && i < s.ports.size(); ++i) _pinSnapshot[i].first->setShapes(s.ports[i]);
     }
     // Route the connections still open and leave the wires there are: route() then starts from the ports as they
@@ -278,8 +279,10 @@ class Net {
     void routeOpenOnly(Router::Router& r, const Geom::LayerRects& l1, const Geom::LayerRects& l2, const Geom::LayerRects& l3, const int uu, const Geom::Rect& bbox, const std::string& modname)
     {
       const long len = _wirelen;
+      const std::vector<Router::WireSeg> segs = _wiresegs;
       route(r, l1, l2, l3, true, uu, bbox, modname);
       _wirelen += len;
+      _wiresegs.insert(_wiresegs.begin(), segs.begin(), segs.end());   // the runs _wirelen sums, kept with it
     }
     // Rip-up's routes: held to the net's Steiner corridor, widened once, and given up after that.
     void setQuick(const bool b) { _quick = b; }
