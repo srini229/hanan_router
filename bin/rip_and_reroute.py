@@ -31,10 +31,24 @@ from shapely.geometry import Point
 from shapely.strtree import STRtree
 
 LYT = "/cad/share/pdk/sky130A/libs.tech/klayout/tech/sky130A.lyt"
-LAYERS = "/data1/scratch/sky130-benchmarks/bench/primitives/lib/sky130.layers.json"
-ROUTER = "/data1/scratch/hanan_router/hanan_router"
+HERE = os.path.dirname(os.path.abspath(__file__))
 UU = 1000
 METAL_LAYERS = ("li1", "M1", "M2", "M3", "M4", "M5")
+
+
+def default_router():
+    """The router built in the checkout this script is in."""
+    return os.path.join(os.path.dirname(HERE), "hanan_router")
+
+
+def default_layers(env=os.environ):
+    """The router's layer file: $HANAN_LAYERS_JSON, else the one in the
+    sky130-benchmarks tree at $SKY130_BENCH, else None."""
+    if env.get("HANAN_LAYERS_JSON"):
+        return env["HANAN_LAYERS_JSON"]
+    if env.get("SKY130_BENCH"):
+        return os.path.join(env["SKY130_BENCH"], "bench", "primitives", "lib", "sky130.layers.json")
+    return None
 
 
 def find_top_cell(lib):
@@ -50,7 +64,11 @@ def find_top_cell(lib):
 
 
 def run(gds_path, out_dir, min_block_shapes=20, edge_tol_um=0.05, label_search_um=3.0,
-        block_pad_um=0.3, verbose=True):
+        block_pad_um=0.3, verbose=True, layers=None, router=None):
+    layers = layers or default_layers()
+    router = router or default_router()
+    if not layers:
+        sys.exit("no layer file: pass --layers, or set $HANAN_LAYERS_JSON to the router's sky130 layers.json")
     os.makedirs(out_dir, exist_ok=True)
     draw, via = lyt_layer_map(LYT)
     glib = gdstk.read_gds(gds_path)
@@ -284,7 +302,7 @@ def run(gds_path, out_dir, min_block_shapes=20, edge_tol_um=0.05, label_search_u
     route_out = f"{out_dir}/route_out"
     os.makedirs(route_out, exist_ok=True)
     import subprocess
-    cmd = [ROUTER, "-d", LAYERS, "-p", placement_path, "-l", lef_path, "-uu", str(UU),
+    cmd = [router, "-d", layers, "-p", placement_path, "-l", lef_path, "-uu", str(UU),
            "-ndr", ndr_path, "-o", route_out, "-rsmt"]
     p = subprocess.run(cmd, capture_output=True, text=True, cwd=out_dir)
     log_path = f"{out_dir}/route.log"
@@ -323,5 +341,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("gds")
     ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--layers", help="the router's layer file (default: $HANAN_LAYERS_JSON, else the one "
+                                     "in the sky130-benchmarks tree at $SKY130_BENCH)")
+    ap.add_argument("--router", help="router binary (default: this checkout's ./hanan_router)")
     a = ap.parse_args()
-    run(a.gds, a.out)
+    run(a.gds, a.out, layers=a.layers, router=a.router)

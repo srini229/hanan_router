@@ -43,12 +43,19 @@ NODE = {'ID': 'idn', 'VDD': 'vdd', 'VSS': 'vss', 'VOUT': 'vout',
         'VINP': 'opin', 'VINN': 'vout_dc'}
 
 
+def default_pdk(env=os.environ):
+    """The sky130A folder: under $PDK_ROOT when that is set, else where the
+    course image keeps it."""
+    return os.path.join(env.get('PDK_ROOT', '/cad/share/pdk'), 'sky130A')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--gds', required=True)
     ap.add_argument('--top', required=True)
     ap.add_argument('--work', required=True)
-    ap.add_argument('--pdk', default='/data1/docker_builds/ee5311_image_rocky/install/pdk/sky130A')
+    ap.add_argument('--pdk', default=default_pdk(),
+                    help='the sky130A folder (default: $PDK_ROOT/sky130A, here %(default)s)')
     ap.add_argument('--models', default='/cad/share/pdk/sky130B/libs.tech/combined/sky130.lib.spice')
     ap.add_argument('--cthresh', default='0')
     a = ap.parse_args()
