@@ -112,6 +112,12 @@ struct NetCoupling {
   double avoidWeight{0};
 };
 
+// One NDR "lengths" entry of a net: the metal centreline from one pin to another against its target (router units).
+struct LengthRule {
+  std::string from, to;       // pin names; both empty: the net's only two pins
+  long target{0}, tolerance{0};
+};
+
 class Net {
   private:
     std::string _name;
@@ -144,6 +150,7 @@ class Net {
     mutable long _rsmtlen{-1};      // Steiner tree length over the pin centres
     mutable long _mstlen{-1};       // the MST Borah started from, for comparison
     long _wirelen{0};               // routed metal centreline length
+    std::vector<LengthRule> _lengthRules;                  // NDR lengths
     bool _quick{false};                                    // see setQuick
     const std::set<int>* _gridX{nullptr};                 // see setGridLines
     const std::set<int>* _gridY{nullptr};
@@ -315,6 +322,11 @@ class Net {
       Geom::MergeLayerRects(_routeshapes, sol, &_bbox);
     }
     void addWirelength(const long l) { _wirelen += l; }
+    void addLengthRule(const LengthRule& r) { _lengthRules.push_back(r); }
+    const std::vector<LengthRule>& lengthRules() const { return _lengthRules; }
+    // Shortest way along the metal centrelines between two pins, each taken at its centre; -1 if they do not connect.
+    // Vias add nothing.
+    long pathLength(const Pin* a, const Pin* b, const DRC::LayerInfo& lf) const;
     long rsmtLength() const { return _rsmtlen; }
     long mstLength() const { return _mstlen; }
     int halfpm() const { return _bbox.halfpm(); }
@@ -616,6 +628,13 @@ class Module {
       if (n) n->setCorridorGuideWeight(w);
     }
 
+    void addLengthRule(const std::string& netName, const LengthRule& r)
+    {
+      auto n = net(netName);
+      if (n) n->addLengthRule(r);
+      else CERR << "lengths : net " << netName << " not found in module " << _name << '\n';
+    }
+
     void addNetToOrder(const std::string& netName)
     {
       auto n = net(netName);
@@ -706,6 +725,9 @@ class Module {
       COUT << "WIRELENGTH TOTAL " << _name << " : " << total << '\n';
     }
 
+    // Every NDR length target against the routed metal; returns {checked, off target}.
+    std::pair<int, int> checkLengths(const DRC::LayerInfo& lf) const;
+
     const Geom::Rect& bbox() const { return _bbox; }
     void checkShort() const;
     int checkDRC(const Router::Router& router) const;
@@ -724,6 +746,7 @@ class Module {
 class Netlist {
   private:
     const int _uu;
+    const DRC::LayerInfo& _lf;
     int _valid;
     Modules _modules;
     void build();
@@ -816,6 +839,17 @@ class Netlist {
     void printWirelengths() const
     {
       for (auto& m : _modules) m.second->printWirelengths();
+    }
+    void checkLengths() const
+    {
+      if (!_valid) return;
+      int checked = 0, off = 0;
+      for (auto& m : _modules) {
+        const auto r = m.second->checkLengths(_lf);
+        checked += r.first;
+        off += r.second;
+      }
+      if (checked) COUT << "LENGTH_SUMMARY checked=" << checked << " off_target=" << off << '\n';
     }
 };
 

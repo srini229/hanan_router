@@ -1411,6 +1411,16 @@ coupling_checks() {
 }
 coupling_checks
 
+# 32c. lengths: -toplayer / $HANAN_TOP_LAYER (signals above the table's top_signal_routing_layer) and the NDR "lengths"
+#      targets, on small layouts whose lengths are known by hand: straight, bend, tee, detour, vias, open net, bad input.
+if HANAN_ROUTER="$ROUTER" python3 ./test_lengths.py >"$OUTROOT/lengths_unit.log" 2>&1; then
+  echo "PASS lengths_unit ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$OUTROOT/lengths_unit.log") checks)"
+  PASS=$((PASS+1))
+else
+  echo "FAIL lengths_unit : see $OUTROOT/lengths_unit.log"
+  FAIL=$((FAIL+1)); ERRS="${ERRS}lengths_unit:length-tests-failed;\n"
+fi
+
 # 33. parallel speedup (opt-in, timing-based, ~2-4s): a batch of many disjoint,
 #     individually-expensive nets routes substantially faster with N worker
 #     threads than sequentially -- and lays down exactly the same wires. Off by

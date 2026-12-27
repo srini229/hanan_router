@@ -10,7 +10,7 @@ using json = nlohmann::json;
 using ordered_json = nlohmann::ordered_json;
 const auto& npos = std::string::npos;
 
-Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const DRC::LayerInfo& lf, const int uu, const std::string& ndrfile, const std::string& ildir) : _uu(uu), _valid{1}
+Netlist::Netlist(const std::string& plfile, const::std::string& leffile, const DRC::LayerInfo& lf, const int uu, const std::string& ndrfile, const std::string& ildir) : _uu(uu), _lf(lf), _valid{1}
 {
   if (plfile.empty()) {
     CERR<< "missing placement file" <<std::endl;
@@ -579,6 +579,30 @@ void Netlist::readNDR(const std::string& ndrfile, const DRC::LayerInfo& lf)
                 auto itcw = netiter.find("cap_weight");
                 modit->second->setCapWeight(*itnetname,
                     (itcw != netiter.end() && itcw->is_number()) ? static_cast<double>(*itcw) : 1.0);
+              }
+              // lengths: [{"from": pin, "to": pin, "target": x, "tolerance": y}], placement units, checked after routing
+              auto itlen = netiter.find("lengths");
+              if (itlen != netiter.end() && itlen->is_array()) {
+                for (auto& e : *itlen) {
+                  auto str = [&](const char* k) {
+                    auto i = e.find(k);
+                    return (i != e.end() && i->is_string()) ? static_cast<std::string>(*i) : std::string();
+                  };
+                  const bool ok = e.is_object() && e.contains("target") && e["target"].is_number()
+                                  && (!e.contains("tolerance") || e["tolerance"].is_number())
+                                  && str("from").empty() == str("to").empty();
+                  if (!ok) {
+                    CERR << "lengths : net " << static_cast<std::string>(*itnetname) << " : an entry needs a number \"target\", and \"from\" and"
+                         << " \"to\" together or neither; skipping " << e << '\n';
+                    continue;
+                  }
+                  LengthRule r;
+                  r.from = str("from");
+                  r.to = str("to");
+                  r.target = std::lround(static_cast<double>(e["target"]) * _uu);
+                  r.tolerance = e.contains("tolerance") ? std::lround(static_cast<double>(e["tolerance"]) * _uu) : 0;
+                  modit->second->addLengthRule(*itnetname, r);
+                }
               }
               // avoid: aggressor nets as soft obstacles for this net
               auto itav = netiter.find("avoid");

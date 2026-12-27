@@ -202,6 +202,9 @@ class LayerInfo {
       return 0;
     }
     int signalTopLayer() const { return (_stop ? _stop->index() : _topMetal); }
+    // -toplayer: route signals up to this metal instead of the file's top_signal_routing_layer.
+    // False when the name is not a metal at or above the bottom signal layer.
+    bool setSignalTopLayer(const std::string& name);
     bool populated() const { return _populated; }
 };
 

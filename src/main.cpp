@@ -42,6 +42,8 @@ int main(int argc, char* argv[])
       << "\t-reserveexcluded (keep one escape clear for every pin of a do_not_route net, for a later pass)\n"
       << "\t-noviarotate (offer each single-cut via only as drawn, not also turned 90 degrees)\n"
       << "\t-noseed (do not seed grid lines inside corridor bands)\n"
+      << "\t-toplayer <metal> (route signals up to this metal, e.g. a thick top one, not the layers file's top_signal_routing_layer;\n"
+      << "\t    also $HANAN_TOP_LAYER)\n"
       << "\t-threads <N> (route non-overlapping nets in parallel using N worker threads; default 1)\n"
       << "\t-relaxvia (in the final pass, for a net that still fails to route, retry its escape via with spacing relaxed to as close as 5 to, but never on, a shape -- source pins first, then also target pins if that alone isn't enough)\n"
       << "\t-v [N] (log verbosity: 0 results only (default), 1 per-net detail, 2 per-element dumps, 3 everything)\n";
@@ -98,6 +100,15 @@ int main(int argc, char* argv[])
   DRC::LayerInfo linfo(layerJSONFile, (uuflayer ? uu : 1));
   if (!linfo.populated())  {
     CERR << "missing or unable to read layers.json file argument" << std::endl;
+    return 1;
+  }
+  // -toplayer wins over $HANAN_TOP_LAYER; neither: the layers file's own top_signal_routing_layer
+  std::string toplayer = parseArgs(argc, argv, "-toplayer");
+  if (toplayer.empty() && !checkArg(argc, argv, "-toplayer")) {
+    if (const char* e = getenv("HANAN_TOP_LAYER")) toplayer = e;
+  }
+  if ((checkArg(argc, argv, "-toplayer") || !toplayer.empty()) && !linfo.setSignalTopLayer(toplayer)) {
+    CERR << "-toplayer '" << toplayer << "' is not a routing metal of " << layerJSONFile << std::endl;
     return 1;
   }
   try {
@@ -240,6 +251,7 @@ int main(int argc, char* argv[])
   if (uuflayer)             COUT << " -s";
   if (relaxViaOpt)          COUT << " -relaxvia";
   if (rsmtOpt)              COUT << " -rsmt";
+  if (!toplayer.empty())    COUT << " -toplayer " << toplayer;
   if (checkArg(argc, argv, "-cornerescape")) COUT << " -cornerescape";
   if (verboseLevel())       COUT << " -v " << verboseLevel();
   COUT << std::endl;
@@ -305,6 +317,7 @@ int main(int argc, char* argv[])
     const auto tRouted = std::chrono::steady_clock::now();
     netlist.printRouteSummaries();      // one authoritative summary, final state
     netlist.printWirelengths();
+    netlist.checkLengths();
     netlist.checkShort();
     netlist.checkDRC(hrdb);
     // routing alone: from the inputs read to the last pass, less the modules' output writing and checks

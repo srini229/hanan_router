@@ -90,6 +90,7 @@ hanan_router -d <layers.json> -p <netlist.json> -l <lef file> [options]
 | `-guidedsym` | no | Route a symmetric pair's second net under the mirror guide only. By default, where the placement mirrored the pair's pins and the first net's pins lie on one side of the axis, the first net is routed clear of every other net's mirror as well, and the second is drawn as its exact mirror. A pair with mirrored pins whose nets must cross the axis gets the first net's mirror clipped clear of the first net, with a crossover the second net's search draws. A pair that cannot be mirrored, or whose mirror would not be legal or does not close, is guided. |
 | `-softwires` | no | Measurement only: other nets' wires are not obstacles, only their pins, so the result overlaps nets and is not legal. A net still open this way is limited by its pins or the grid, not by contention for routing space. |
 | `-relaxvia` | no | In the final pass, retry a still-unrouted net's escape via with spacing relaxed to as close as 5 to (never on) a shape -- source pins first, then target pins too. |
+| `-toplayer <metal>` | no | Route signals up to this metal instead of the layers file's `top_signal_routing_layer`, e.g. onto a thick top metal for transmission lines. `$HANAN_TOP_LAYER` does the same (and reaches the router started from KLayout); the option wins. |
 | `-threads <N>` | no | Route non-overlapping nets in parallel using `N` worker threads (default `1` = sequential). See [Parallel routing](#parallel-routing). |
 | `-uu <scale>` | no | User-units scaling for the placement file (e.g. nm/um). |
 | `-s` | no | Treat the LEF as scaled by `-uu`. |
@@ -289,11 +290,38 @@ The optional `-ndr <file>` is a JSON array of per-module objects. Module-level k
 | `do_not_route` | net | Exclude the net from routing (kept as an obstacle). |
 | `obstacles` | module / net | Extra routing blockages, as per-layer rectangle lists. |
 | `virtual_pins` | net | Additional routing targets (e.g. a clock spine entry). |
+| `lengths` | net | Pin-to-pin length targets, checked after routing (see [Length targets](#length-targets)). |
 | `clock_nets` | module | Mark a net as a clock with a named driver for ordering. |
 | `symmetric_nets` | module | Pairs of nets to route mirror-symmetrically (see [Symmetric nets](#symmetric-nets)). |
 | `deviation_cost` | module | Weight of the symmetry guide penalty (default `4`); higher hugs the mirror harder. |
 | `cap_critical`, `cap_weight` | net | Price the net's capacitance to substrate (see [Capacitance and coupling cost](#capacitance-and-coupling-cost)). |
 | `avoid`, `avoid_distance_um`, `avoid_weight` | net | Treat the named nets' metal as soft obstacles for this net (same section). |
+
+
+## Length targets
+
+For nets whose length matters (a matching stub, a transmission line), give each net a list of targets, in the
+placement's units:
+
+```json
+{ "name": "A", "lengths": [
+    { "from": "I0/P", "to": "I1/P", "target": 100000, "tolerance": 1000 },
+    { "from": "I0/P", "to": "I2/P", "target": 110000, "tolerance": 1000 } ] }
+```
+
+`from` and `to` are `<instance>/<pin>` names and may be left out on a net with two pins; `tolerance` is 0 by default.
+After routing, each target is compared with the shortest way along the metal's centrelines between the two pins'
+centres (vias add nothing), so the arms of a T are checked one by one:
+
+```
+LENGTH NET TOP_0 A I0/P -> I1/P : 100000 target=100000 tolerance=1000 diff=0 OK
+LENGTH NET TOP_0 A I0/P -> I2/P : 190000 target=110000 tolerance=1000 diff=80000 OFF TARGET
+LENGTH_SUMMARY checked=2 off_target=1
+```
+
+It is a report only: the route and the exit code do not change. A net's `WIRELENGTH` is the metal of all its arms
+together and can hide a detour in one of them. A piece of wire wider than it is long is measured to within about half
+its width.
 
 
 ## Symmetric nets

@@ -264,6 +264,15 @@ LayerInfo::LayerInfo(const std::string& ljfile, const int uu) : _sbottom{nullptr
   _populated = true;
 }
 
+bool LayerInfo::setSignalTopLayer(const std::string& name)
+{
+  auto it = _mlayerNameMap.find(name);
+  if (it == _mlayerNameMap.end()) return false;
+  if (_sbottom && it->second->index() < _sbottom->index()) return false;
+  _stop = it->second;
+  return true;
+}
+
 LayerInfo::~LayerInfo()
 {
   for (auto& v : _vlayers) delete v;
