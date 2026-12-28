@@ -1784,9 +1784,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
     TIME_MA(&writeTime);
     writeLEF(outdir);
   }
-  _routed = 1;
-  TIME_MA(&checkTime);
-  checkShort();
+  _routed = 1;   // shorts are checked once, on the final routes (main)
 }
 
 void Module::checkShort() const
@@ -1826,27 +1824,97 @@ void Module::checkShort() const
     }
   }
 
-  for (auto& n : _nets) {
-    if (n.second.excluded()) continue;
-    auto lit = n.second.routeShapesWithPins();
-    if (lit.empty()) continue;
-    const Geom::LayerRects obs = n.second.dropSameNetObstacles(_obstacles);
-    for (auto& lv : byLayer) {
-      const int z = lv.first;
-      auto nit = lv.second.find(&n.second);
-      if (nit == lv.second.end()) continue;
-      auto oit = obs.find(z);
-      if (oit == obs.end() || oit->second.empty()) continue;
-      PolySet ops;
-      for (const auto& r : oit->second) ops.insert(PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax()));
-      ops &= nit->second;
-      PRects rs;
-      get_rectangles(rs, ops);
-      for (const auto& r : rs) {
-        const Geom::Rect o(bp::xl(r), bp::yl(r), bp::xh(r), bp::yh(r));
-        COUT << "SHORT between " << n.second.name() << " & obstacle @ layer : " << z << '\n';
-        COUT << o.str() << '\n';
-        ++shorts;
+  // net vs obstacle. A net's own metal is what is continuous with its PINS: traced from its wires as well,
+  // every obstacle a wire crosses would count as the net's own and no short could show. An obstacle over
+  // another net's pin is never the net's own, and does not carry the trace.
+  auto insertAll = [](PolySet& ps, const Geom::Rects& rs) {
+    for (const auto& r : rs) ps.insert(PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax()));
+  };
+  for (auto& lv : byLayer) {
+    const int z = lv.first;
+    auto oit = _obstacles.find(z);
+    if (oit == _obstacles.end() || oit->second.empty()) continue;
+    const Geom::Rects& obs = oit->second;
+    std::map<const Net*, Geom::Rects> pinRects;
+    for (auto& n : _nets) {
+      // as they were before routing, which adds a net's wires to its pins' ports; a net never routed has no snapshot
+      Geom::LayerRects shapes = n.second.pinSnapshotShapes();
+      if (shapes.empty())
+        for (auto& pin : n.second.pins())
+          for (auto& port : pin->ports()) Geom::MergeLayerRects(shapes, port->shapes());
+      auto it = shapes.find(z);
+      if (it != shapes.end()) pinRects[&n.second] = it->second;
+    }
+    // the nets whose pins each obstacle covers, at least in part; built once a wire is found on an obstacle
+    std::vector<std::set<const Net*>> over;
+    auto interiorsMeet = [](const Geom::Rect& a, const Geom::Rect& b) {
+      return a.xmin() < b.xmax() && b.xmin() < a.xmax() && a.ymin() < b.ymax() && b.ymin() < a.ymax();
+    };
+    for (auto& kv : lv.second) {
+      const Net* n = kv.first;
+      const Geom::Rects& own = pinRects[n];
+      PolySet pins, wires(kv.second);
+      insertAll(pins, own);
+      wires -= pins;
+      PRects wrects;
+      get_rectangles(wrects, wires);
+      if (wrects.empty()) continue;
+      Geom::Rects wr;
+      Geom::Rect wbox;
+      for (const auto& w : wrects) {
+        wr.emplace_back(bp::xl(w), bp::yl(w), bp::xh(w), bp::yh(w));
+        wbox.merge(wr.back());
+      }
+      std::vector<size_t> hit;
+      for (size_t i = 0; i < obs.size(); ++i) {
+        if (!interiorsMeet(wbox, obs[i])) continue;
+        for (const auto& w : wr)
+          if (interiorsMeet(w, obs[i])) { hit.push_back(i); break; }
+      }
+      if (hit.empty()) continue;
+      if (over.empty()) {
+        over.resize(obs.size());
+        for (const auto& pr : pinRects)
+          for (const auto& p : pr.second)
+            for (size_t i = 0; i < obs.size(); ++i)
+              if (interiorsMeet(p, obs[i])) over[i].insert(pr.first);
+      }
+      auto foreign = [&](size_t i) { return over[i].size() > (over[i].count(n) ? 1u : 0u); };
+      PolySet carrier(pins);
+      for (size_t i = 0; i < obs.size(); ++i)
+        if (!foreign(i)) carrier.insert(PRect(obs[i].xmin(), obs[i].ymin(), obs[i].xmax(), obs[i].ymax()));
+      PPolys polys;
+      carrier.get(polys);
+      PolySet ownMetal(pins);
+      for (const auto& poly : polys) {
+        PolySet touch;
+        touch.insert(poly);
+        touch &= pins;
+        if (!touch.empty()) ownMetal.insert(poly);
+      }
+      // by what the obstacle covers, so that overlapping rectangles of one kind make one report
+      std::map<std::set<std::string>, PolySet> found;
+      for (size_t i : hit) {
+        std::set<std::string> names;
+        if (foreign(i)) for (const Net* o : over[i]) names.insert(o->name());
+        found[names].insert(PRect(obs[i].xmin(), obs[i].ymin(), obs[i].xmax(), obs[i].ymax()));
+      }
+      for (auto& f : found) {
+        f.second &= wires;
+        f.second -= ownMetal;
+        PRects rs;
+        get_rectangles(rs, f.second);
+        for (const auto& r : rs) {
+          const Geom::Rect o(bp::xl(r), bp::yl(r), bp::xh(r), bp::yh(r));
+          COUT << "SHORT between " << n->name() << " & obstacle @ layer : " << z;
+          if (!f.first.empty()) {
+            COUT << " (the obstacle covers pins of";
+            for (const auto& name : f.first) COUT << ' ' << name;
+            COUT << (f.first.count(n->name()) ? " : a bounding box in the LEF? check against the cell's layout)" : ")");
+          }
+          COUT << '\n' << o.str() << '\n';
+          ++shorts;
+        }
       }
     }
   }

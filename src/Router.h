@@ -30,7 +30,9 @@ typedef bp::rectangle_data<int> PRect;
 typedef std::vector<PRect> PRects ;
 typedef std::map<int, PolySet> LayerPolySet ;
 
-#define COST_MAX 10000
+#define COST_MAX 1e9           // a direction or layer that is closed; above any cost a layer table gives
+#define NO_VIA_COST 10000        // two layers no via joins; a via at or above it is not charged for its pads
+#define UNLISTED_LAYER_COST 1000 // with preferred_layers: an unlisted layer's cost over the dearest listed layer's
 #define PATTERN_MIDS 12
 #define PATTERN_PAIRS 8u
 
@@ -282,8 +284,8 @@ class CostFn {
     void addViaPadCost(const int z1, const int z2, const CostType c)
     {
       if (z1 < 0 || z2 < 0 || _baseLayerPairCost.empty()) return;
-      if (_baseLayerPairCost[z1][z2] < COST_MAX) _layerPairCost[z1][z2] = _baseLayerPairCost[z1][z2] + c;
-      if (_baseLayerPairCost[z2][z1] < COST_MAX) _layerPairCost[z2][z1] = _baseLayerPairCost[z2][z1] + c;
+      if (_baseLayerPairCost[z1][z2] < NO_VIA_COST) _layerPairCost[z1][z2] = _baseLayerPairCost[z1][z2] + c;
+      if (_baseLayerPairCost[z2][z1] < NO_VIA_COST) _layerPairCost[z2][z1] = _baseLayerPairCost[z2][z1] + c;
     }
     CostType offCentreEscapeCost(const int dist) const
     {

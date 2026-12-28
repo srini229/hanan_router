@@ -86,7 +86,7 @@ CostFn::CostFn(const DRC::LayerInfo& lf)
       _topRoutingLayer = static_cast<int>(i);
     }
   }
-  _layerPairCost.resize(_layerHCost.size(), std::vector<CostType>(_layerHCost.size(), COST_MAX));
+  _layerPairCost.resize(_layerHCost.size(), std::vector<CostType>(_layerHCost.size(), NO_VIA_COST));
   for (unsigned i = 0; i < layers.size(); ++i) {
     if (layers[i]->isVia()) {
       auto l = lf.getLayers(static_cast<DRC::ViaLayer*>(layers[i]));
@@ -382,20 +382,19 @@ void CostFn::updatendr(const std::map<int, DRC::Direction>& ndrdir, const std::s
     COUT_AT(LogLevel::ELEMENT) << "ndr dir : " << it.first << ' ' << _layerVCost[it.first] << ' ' << _layerHCost[it.first] << '\n';
   }
   if (!preflayers.empty()) {
+    // The listed layers keep the layer table's costs. The others stay open, for a net the listed ones cannot
+    // route, at a cost far above any of them; a direction that is closed stays closed.
+    CostType top = 1;
+    for (int i : preflayers) {
+      if (i < 0 || i > _topRoutingLayer) continue;
+      for (const CostType c : {_layerHCost[i], _layerVCost[i]})
+        if (c < COST_MAX) top = std::max(top, c);
+    }
+    const CostType high = std::min<CostType>(top * UNLISTED_LAYER_COST, COST_MAX / 2);
     for (int i = 0; i <= _topRoutingLayer; ++i) {
-      if (preflayers.find(i) != preflayers.end()) {
-        if (_layerHCost[i] < _layerVCost[i]) {
-          _layerHCost[i] = 1;
-        } else if (_layerVCost[i] < _layerHCost[i]) {
-          _layerVCost[i] = 1;
-        } else {
-          _layerHCost[i] = 1;
-          _layerVCost[i] = 1;
-        }
-      } else {
-        _layerHCost[i] = static_cast<long>(COST_MAX);
-        _layerVCost[i] = static_cast<long>(COST_MAX);
-      }
+      if (preflayers.count(i)) continue;
+      if (_layerHCost[i] < COST_MAX) _layerHCost[i] = high;
+      if (_layerVCost[i] < COST_MAX) _layerVCost[i] = high;
     }
   }
   if (!preflayers.empty() || !ndrdir.empty()) {
@@ -1169,7 +1168,7 @@ void Router::setexpand(Node* newn, const Node* parent) const
     newn->expand(EAST, false);
     newn->expand(WEST, false);
   }
-  if (_cf.hcost(newn->z()) == _cf.vcost(newn->z()) && _cf.hcost(newn->z()) == COST_MAX) {
+  if (_cf.hcost(newn->z()) == _cf.vcost(newn->z()) && _cf.hcost(newn->z()) >= COST_MAX) {
     newn->expand(NORTH, false);
     newn->expand(SOUTH, false);
     newn->expand(EAST, false);
@@ -2397,9 +2396,13 @@ bool Router::patternRoute()
 
   std::vector<std::pair<CostType, std::pair<const Node*, const Node*>>> pairs;
   pairs.reserve(_sources.size() * _targets.size());
+  // deltaCost takes two points of one layer as joined on it, however dear it is, so a wire there would pass as
+  // optimal. With preferred_layers the layers' costs are to decide: only a bound over all layers will do.
+  const bool allLayers = !_preflayers.empty();
   for (auto* s : _sources) {
     for (auto* t : _targets) {
-      const CostType lb = _useWidePatternBound ? _cf.patternLowerBound(*s, *t) : _cf.deltaCost(*s, *t);
+      const CostType lb = allLayers ? _cf.admissibleBound(*s, *t)
+                        : _useWidePatternBound ? _cf.patternLowerBound(*s, *t) : _cf.deltaCost(*s, *t);
       pairs.emplace_back(lb, std::make_pair(s, t));
     }
   }
@@ -2427,7 +2430,7 @@ bool Router::patternRoute()
         if (c < bestcost) {
           bestcost = c; best = w; bests = s; bestt = t;
           // threshold uses deltaCost: patternLowerBound may be unreachable
-          bestlb = _cf.deltaCost(*s, *t);
+          bestlb = allLayers ? lb : _cf.deltaCost(*s, *t);
         }
       };
       for (const bool xfirst : {true, false}) {
@@ -3024,64 +3027,8 @@ void Router::plot() const
 
 void Router::addObstacles(const Geom::LayerRects& lr, const bool temp, const bool noCoverHoles)
 {
-  std::set<int> uselayers;
-  bool srcInPref{false}, tgtInPref{false};
-  if (!_preflayers.empty()) {
-    for (auto& l : _sourceshapes) {
-      if (_preflayers.find(l.first) != _preflayers.end()) {
-        srcInPref = true;
-        break;
-      }
-    }
-    for (auto& l : _targetshapes) {
-      if (_preflayers.find(l.first) != _preflayers.end()) {
-        tgtInPref = true;
-        break;
-      }
-    }
-    if (srcInPref && tgtInPref) {
-      for (auto& l : _preflayers) {
-        uselayers.insert(l);
-        if (l >= 0 && l <= _cf.topRoutingLayer()) {
-          if (l == *_preflayers.begin()) {
-            uselayers.insert(_aboveViaLayer[l]);
-          } else if (l == *_preflayers.rbegin()) {
-            uselayers.insert(_belowViaLayer[l]);
-          } else {
-            uselayers.insert(_aboveViaLayer[l]);
-            uselayers.insert(_belowViaLayer[l]);
-          }
-        }
-      }
-    }
-  }
-  /*if (_preflayers.empty() || !srcInPref || !tgtInPref) {
-    int minLayer{_cf.topRoutingLayer()}, maxLayer{0};
-    for (auto src : {true, false}) {
-      for (auto& l : (src ? _sourceshapes : _targetshapes)) {
-        minLayer = std::min(minLayer, l.first);
-        maxLayer = std::max(maxLayer, l.first);
-      }
-    }
-    if (!_preflayers.empty()) {
-      minLayer = std::min(minLayer, *_preflayers.begin());
-      maxLayer = std::max(maxLayer, *_preflayers.rbegin());
-    }
-    for (int l = minLayer; l <= maxLayer; ++l) {
-      uselayers.insert(l);
-      if (l == minLayer) {
-        uselayers.insert(_aboveViaLayer[l]);
-      } else if (l == maxLayer) {
-        uselayers.insert(_belowViaLayer[l]);
-      } else {
-        uselayers.insert(_aboveViaLayer[l]);
-        uselayers.insert(_belowViaLayer[l]);
-      }
-    }
-  }*/
   for (auto& l : lr) {
     const auto& layer = l.first;
-    if (!uselayers.empty() && uselayers.find(l.first) == uselayers.end()) continue;
     for (const auto& r : l.second) {
       /*bool olsrcortgt{false};
       for (auto src : {true, false}) {
