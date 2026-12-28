@@ -283,7 +283,7 @@ The optional `-ndr <file>` is a JSON array of per-module objects. Module-level k
 | Key | Scope | Meaning |
 |-----|-------|---------|
 | `widths` / `spaces` | module / net | Per-layer non-default metal width / spacing. |
-| `preferred_layers` | module / net | Restrict routing to these layers (raises the cost of others). |
+| `preferred_layers` | module / net | Route on these layers, at the costs the layer table gives them (`UnitR`). The others cost 1000 times the dearest of these: a last resort, not a ban. |
 | `directions` | module / net | Per-layer routing direction (`H`/`V`/`O`). |
 | `large_detour` | net | `"allowed"` lets the net route well outside its pin bounding box. |
 | `routing_order` | module | Pin/route these nets first, in the given order. |

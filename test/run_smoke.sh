@@ -1431,6 +1431,16 @@ else
   FAIL=$((FAIL+1)); ERRS="${ERRS}reports_unit:report-tests-failed;\n"
 fi
 
+# 32e. preferred_layers: listed layers keep the layer table's costs, the others are open at a far higher one and
+#      their obstacles are seen (test_preferred_layers.py).
+if HANAN_ROUTER="$ROUTER" python3 ./test_preferred_layers.py >"$OUTROOT/preferred_layers_unit.log" 2>&1; then
+  echo "PASS preferred_layers_unit ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$OUTROOT/preferred_layers_unit.log") checks)"
+  PASS=$((PASS+1))
+else
+  echo "FAIL preferred_layers_unit : see $OUTROOT/preferred_layers_unit.log"
+  FAIL=$((FAIL+1)); ERRS="${ERRS}preferred_layers_unit:preferred-layer-tests-failed;\n"
+fi
+
 # 33. parallel speedup (opt-in, timing-based, ~2-4s): a batch of many disjoint,
 #     individually-expensive nets routes substantially faster with N worker
 #     threads than sequentially -- and lays down exactly the same wires. Off by
