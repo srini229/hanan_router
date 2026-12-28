@@ -1421,6 +1421,16 @@ else
   FAIL=$((FAIL+1)); ERRS="${ERRS}lengths_unit:length-tests-failed;\n"
 fi
 
+# 32d. reports: a wire on an obstacle that is not its net's own metal is a SHORT, and an NDR key the reader does not
+#      know is a warning (test_reports.py).
+if HANAN_ROUTER="$ROUTER" python3 ./test_reports.py >"$OUTROOT/reports_unit.log" 2>&1; then
+  echo "PASS reports_unit ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$OUTROOT/reports_unit.log") checks)"
+  PASS=$((PASS+1))
+else
+  echo "FAIL reports_unit : see $OUTROOT/reports_unit.log"
+  FAIL=$((FAIL+1)); ERRS="${ERRS}reports_unit:report-tests-failed;\n"
+fi
+
 # 33. parallel speedup (opt-in, timing-based, ~2-4s): a batch of many disjoint,
 #     individually-expensive nets routes substantially faster with N worker
 #     threads than sequentially -- and lays down exactly the same wires. Off by

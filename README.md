@@ -271,8 +271,9 @@ The optional `-ndr <file>` is a JSON array of per-module objects. Module-level k
         "large_detour":     "allowed",
         "virtual_pins":     [ { "M3": [[1250, 190, 1282, 222]] } ]
       },
-      { "name": "D", "do_not_route": 1 }
+      { "name": "D" }
     ],
+    "do_not_route": ["D"],
     "clock_nets": [ { "name": "CLK", "driver": "U1/Y" } ],
     "symmetric_nets": [ ["INP", "INM"], ["OUTP", "OUTM", { "V": 1250 }] ]
   }
@@ -287,7 +288,7 @@ The optional `-ndr <file>` is a JSON array of per-module objects. Module-level k
 | `large_detour` | net | `"allowed"` lets the net route well outside its pin bounding box. |
 | `routing_order` | module | Pin/route these nets first, in the given order. |
 | `use_pin_width` | module | Match wire width to the pin width where it helps escape. |
-| `do_not_route` | net | Exclude the net from routing (kept as an obstacle). |
+| `do_not_route` | module | List of nets to exclude from routing (kept as obstacles). |
 | `obstacles` | module / net | Extra routing blockages, as per-layer rectangle lists. |
 | `virtual_pins` | net | Additional routing targets (e.g. a clock spine entry). |
 | `lengths` | net | Pin-to-pin length targets, checked after routing (see [Length targets](#length-targets)). |
@@ -296,6 +297,15 @@ The optional `-ndr <file>` is a JSON array of per-module objects. Module-level k
 | `deviation_cost` | module | Weight of the symmetry guide penalty (default `4`); higher hugs the mirror harder. |
 | `cap_critical`, `cap_weight` | net | Price the net's capacitance to substrate (see [Capacitance and coupling cost](#capacitance-and-coupling-cost)). |
 | `avoid`, `avoid_distance_um`, `avoid_weight` | net | Treat the named nets' metal as soft obstacles for this net (same section). |
+
+Widths, spaces and coordinates are multiplied by `-uu`: with `-uu 1000`, 400 nm is `0.4`.
+
+A key that is not known is ignored with a warning, in `route.log` and on stderr / in `err.log`; a key that starts with
+`_` is a comment. Only the entries of modules in the placement are read.
+
+```
+NDR WARNING TOP_0 net A : unknown key "width" ignored ; did you mean "widths"?
+```
 
 
 ## Length targets

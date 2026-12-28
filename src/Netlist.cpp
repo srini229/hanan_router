@@ -404,6 +404,61 @@ void Netlist::loadLEF(const std::string& leffile, const DRC::LayerInfo& lf)
   ifs.close();
 }
 
+// A key the reader does not know would otherwise be dropped in silence. Keys that start with '_' are comments.
+static void warnUnknownKeys(const ordered_json& o, const std::set<std::string>& known, const std::string& where,
+    const std::map<std::string, std::string>& hints = {})
+{
+  if (!o.is_object()) return;
+  for (auto& el : o.items()) {
+    const std::string& k = el.key();
+    if (known.count(k) || (!k.empty() && k[0] == '_')) continue;
+    std::string hint;
+    auto ih = hints.find(k);
+    if (ih != hints.end()) hint = ih->second;
+    else if (known.count(k + "s")) hint = "did you mean \"" + k + "s\"?";
+    const std::string msg = "NDR WARNING " + where + " : unknown key \"" + k + "\" ignored" + (hint.empty() ? "" : " ; " + hint);
+    COUT << msg << '\n';
+    CERR << msg << '\n';
+  }
+}
+
+static void checkNDRKeys(const ordered_json& m, const std::string& module)
+{
+  static const std::set<std::string> moduleKeys{"module", "widths", "spaces", "directions", "preferred_layers", "vias",
+    "nets", "do_not_route", "clock_nets", "routing_order", "obstacles", "use_pin_width", "deviation_cost",
+    "symmetric_nets", "self_symmetric_nets"};
+  static const std::set<std::string> netKeys{"name", "widths", "spaces", "directions", "preferred_layers", "vias",
+    "large_detour", "virtual_pins", "corridor_topology", "corridor_pitch", "corridor_guide_weight", "cap_critical",
+    "cap_weight", "lengths", "avoid", "avoid_distance_um", "avoid_weight"};
+  static const std::map<std::string, std::string> netHints{
+    {"do_not_route", "list the net in the module's \"do_not_route\""},
+    {"obstacles", "use the module's \"obstacles\" with a \"nets\" list"}};
+  static const std::set<std::string> viaKeys{"WidthX", "WidthY", "SpaceX", "SpaceY", "NumX", "NumY"};
+  auto vias = [&](const ordered_json& o, const std::string& where) {
+    auto it = o.find("vias");
+    if (it == o.end() || !it->is_object()) return;
+    for (auto& v : it->items()) warnUnknownKeys(v.value(), viaKeys, where + " via " + v.key());
+  };
+  // each entry of a list of objects, named by its "name" where it has one
+  auto entries = [&](const char* key, const std::set<std::string>& known, const std::string& what,
+      const std::map<std::string, std::string>& hints, const bool withVias) {
+    auto it = m.find(key);
+    if (it == m.end() || !it->is_array()) return;
+    for (auto& e : *it) {
+      if (!e.is_object()) continue;
+      auto in = e.find("name");
+      const std::string where = module + " " + what + (in != e.end() && in->is_string() ? " " + in->get<std::string>() : "");
+      warnUnknownKeys(e, known, where, hints);
+      if (withVias) vias(e, where);
+    }
+  };
+  warnUnknownKeys(m, moduleKeys, module);
+  vias(m, module);
+  entries("nets", netKeys, "net", netHints, true);
+  entries("clock_nets", {"name", "driver"}, "clock net", {}, false);
+  entries("obstacles", {"nets", "shapes"}, "obstacle", {}, false);
+}
+
 void Netlist::readNDR(const std::string& ndrfile, const DRC::LayerInfo& lf)
 {
   if (!ndrfile.empty()) {
@@ -426,6 +481,7 @@ void Netlist::readNDR(const std::string& ndrfile, const DRC::LayerInfo& lf)
       if (it != m.end()) {
         auto modit = _modules.find(*it);
         if (modit != _modules.end()) {
+          checkNDRKeys(m, modit->second->name());
           const std::vector<std::string> wsd = {"widths", "spaces", "directions", "preferred_layers", "vias"};
           for (unsigned iwsd = 0; iwsd < wsd.size(); ++iwsd) {
             auto itwsd = m.find(wsd[iwsd]);
