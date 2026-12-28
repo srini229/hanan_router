@@ -1441,6 +1441,15 @@ else
   FAIL=$((FAIL+1)); ERRS="${ERRS}preferred_layers_unit:preferred-layer-tests-failed;\n"
 fi
 
+# 32f. routing_order: a listed net left open gets the later attempts too, with the order kept (test_routing_order.py).
+if HANAN_ROUTER="$ROUTER" python3 ./test_routing_order.py >"$OUTROOT/routing_order_unit.log" 2>&1; then
+  echo "PASS routing_order_unit ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$OUTROOT/routing_order_unit.log") checks)"
+  PASS=$((PASS+1))
+else
+  echo "FAIL routing_order_unit : see $OUTROOT/routing_order_unit.log"
+  FAIL=$((FAIL+1)); ERRS="${ERRS}routing_order_unit:routing-order-tests-failed;\n"
+fi
+
 # 33. parallel speedup (opt-in, timing-based, ~2-4s): a batch of many disjoint,
 #     individually-expensive nets routes substantially faster with N worker
 #     threads than sequentially -- and lays down exactly the same wires. Off by

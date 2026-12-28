@@ -1354,6 +1354,7 @@ class Router {
     static const int SEED_ALL_POLYS_FROM_ATTEMPT = 3;
     static const int TRACE_SAMENET_FROM_ATTEMPT = 3;
     static const int BOUNDARY_ESCAPE_FROM_ATTEMPT = 3;
+    static const int LAST_MODE_FROM_ATTEMPT = 3;     // the latest of the three above
     void setAttemptNo(const int n) { _attemptno = n; }
     int attemptNo() const { return _attemptno; }
     static bool seedAllPolysAt(const int n) { return n >= SEED_ALL_POLYS_FROM_ATTEMPT; }

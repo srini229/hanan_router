@@ -1608,7 +1608,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
            << router.reorderPasses() << '\n';
     }
     const size_t pinned = _routeorder.size();
-    if (bestUnrouted > 0 && passes > 0 && nets.size() > pinned + 1) {
+    if (bestUnrouted > 0 && passes > 0 && (pinned > 0 || nets.size() > 1)) {
       COUT_AT(LogLevel::NET) << "module " << _name << " has " << bestUnrouted
            << " unrouted net(s); promoting blocked nets up the routing order (up to "
            << passes << " pass(es))\n";
@@ -1622,10 +1622,11 @@ void Module::route(Router::Router& router, const std::string& outdir)
         if (!_sympairs.empty() || !_selfsyms.empty()) enforceSymOrder(o);
         return o;
       };
-      auto openTail = [&]() -> NetsVec {          // nets the live routes left open
+      // nets the live routes left open, those of the routing_order too: their place is fixed, but a later attempt
+      // routes with other modes (same-net tracing, boundary escapes) that may be all they need
+      auto openAll = [&]() -> NetsVec {
         NetsVec o;
-        for (size_t i = pinned; i < nets.size(); ++i) {
-          Net* v = nets[i];
+        for (Net* v : nets) {
           if (!v->excluded() && v->routable() && v->unrouted()) o.push_back(v);
         }
         return o;
@@ -1637,7 +1638,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         return OrderKey(Router::Router::attemptMode(attemptNo + 1), o);
       };
       std::map<OrderKey, NetsVec> tried;          // (mode, ordering) -> nets it left open
-      NetsVec openNets = openTail();              // open nets of the latest ordering
+      NetsVec openNets = openAll();              // open nets of the latest ordering
       tried[OrderKey(Router::Router::attemptMode(attemptNo), nets)] = openNets;
 
       std::mt19937 rng(0);
@@ -1689,6 +1690,18 @@ void Module::route(Router::Router& router, const std::string& outdir)
             cand = normalize(std::move(cand));
             found = (tried.find(keyFor(cand)) == tried.end());
           }
+          if (!found && pinned > 0) {
+            // every order the routing_order leaves has been routed in this mode: go on to the attempt that starts
+            // the next one, with the order as it is
+            const int mode = Router::Router::attemptMode(attemptNo + 1);
+            int n = attemptNo + 1;
+            while (n <= Router::Router::LAST_MODE_FROM_ATTEMPT && Router::Router::attemptMode(n) == mode) ++n;
+            if (n <= Router::Router::LAST_MODE_FROM_ATTEMPT) {
+              attemptNo = n - 1;
+              cand = nets;
+              found = (tried.find(keyFor(cand)) == tried.end());
+            }
+          }
           if (!found) break;      // nothing left that has not already been routed
           nets = std::move(cand);
         }
@@ -1696,7 +1709,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         const OrderKey key = keyFor(nets);
         liveState = stateOfNext();
         const int u = attempt();
-        openNets = openTail();
+        openNets = openAll();
         tried[key] = openNets;
         ++pass;
         COUT_AT(LogLevel::NET) << "  reorder pass " << pass << "/" << passes << " : "
