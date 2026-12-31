@@ -1,6 +1,7 @@
 #ifndef ROUTER_H_
 #define ROUTER_H_
 #include <cmath>
+#include <chrono>
 #include <algorithm>
 #include <unordered_set>
 #include <set>
@@ -55,7 +56,16 @@ class Via {
     void setLB(const Geom::Rect& r) { _lb = r; _bbox.merge(_lb); }
     void setUB(const Geom::Rect& r) { _ub = r; _bbox.merge(_ub); }
     const Geom::Rects& cuts() const { return _cuts; }
-    Geom::Rects cutRects() const { return _cuts.empty() ? Geom::Rects{_cut} : _cuts; }
+    // the cuts of an array, or the single cut: a view, so a check that walks it once per neighbour does not copy
+    struct CutView {
+      const Geom::Rect *b, *e;
+      const Geom::Rect* begin() const { return b; }
+      const Geom::Rect* end() const { return e; }
+    };
+    CutView cutRects() const
+    {
+      return _cuts.empty() ? CutView{&_cut, &_cut + 1} : CutView{_cuts.data(), _cuts.data() + _cuts.size()};
+    }
     const Geom::Rect& upad() const { return _ub; }
     const Geom::Rect& lpad() const { return _lb; }
     const int u() const { return _u; }
@@ -221,6 +231,43 @@ class CostFn {
           via[a * n + b] = c;
         }
     }
+    // On one layer, between two points apart in both x and y, with the first in no relax zone (relaxableAt), deltaCost
+    // takes the general route: the layer's window of unit costs, its vias, and for a turn up to half a via more. Per
+    // layer: those unit costs and vias, a bound that is deltaCost itself less only that half via.
+    void sameLayerBounds(std::vector<CostType>& h, std::vector<CostType>& v, std::vector<CostType>& via) const
+    {
+      const int n = _topRoutingLayer + 1;
+      h.assign(n, 0); v.assign(n, 0); via.assign(n, 0);
+      for (int z = 0; z < n; ++z) {
+        int minz = z, maxz = z;
+        if (_layerHCost[minz] != _layerVCost[minz]) {
+          if (minz < _topRoutingLayer) maxz = minz + 1;
+          else minz -= 1;
+        }
+        CostType mh = COST_MAX, mv = COST_MAX;
+        for (int i = minz; i <= maxz; ++i) { mh = std::min(mh, _layerHCost[i]); mv = std::min(mv, _layerVCost[i]); }
+        h[z] = mh >= COST_MAX ? _minMetalCost : mh;
+        v[z] = mv >= COST_MAX ? _minMetalCost : mv;
+        CostType c = 0;
+        for (int i = std::min(z, minz); i < std::max(z, minz); ++i) c += _layerPairCost[i][i + 1];
+        for (int i = minz; i < maxz; ++i) c += _layerPairCost[i][i + 1];
+        for (int i = std::min(z, maxz); i < std::max(z, maxz); ++i) c += _layerPairCost[i][i + 1];
+        via[z] = c;
+      }
+    }
+    // whether relaxed() can lower a cost whose first point is (x, y) on layer z: only inside one of the layer's zones
+    bool relaxableAt(const int z, const int x, const int y) const
+    {
+      if (_relaxzones.empty()) return false;
+      if (_relaxdirty) buildRelaxIndex();
+      const Geom::Point p(x, y);
+      const std::vector<int>* c = relaxCandidates(z, p);
+      if (!c || c->empty()) return false;
+      auto it = _relaxzones.find(z);
+      if (it == _relaxzones.end()) return false;
+      for (const int i : *c) if (it->second[i].contains(p, false)) return true;
+      return false;
+    }
     int layerCount() const { return _topRoutingLayer + 1; }
     // the least any unit of wire length can cost: a lower bound on deltaCost per unit of Manhattan distance
     CostType unitLowerBound() const
@@ -328,6 +375,13 @@ class Node {
     bool _noVia{false};
     bool _tgt{false};
     unsigned char _escAxis{0};   // boundary escape: 1 leaves/arrives east-west only, 2 north-south only
+    // 1: no via up is legal here, 2: none down. Legality depends on the point and the search's obstacles, not on the
+    // parent, so a node that found none does not ask again when a cheaper parent reaches it.
+    unsigned char _viaNone{0};
+    // membership of the search's source (bit 1) and target (bit 2) sets, valid while _memgen is the generation the
+    // router's flat copies were built at; nodes are unique per point, so this is the coordinate test those copies made
+    unsigned long _memgen{0};
+    unsigned char _membits{0};
     // This node's slot in the priority queue, -1 when not queued. Holding it on
     // the node is what makes re-prioritising O(1) to locate: the queue never has
     // to be searched for the entry.
@@ -467,6 +521,40 @@ struct IntPairComp {
 // per layer -- twice per search -- so a contiguous buffer beats a tree here on
 // both counts.
 typedef std::vector<IntPair> IntRangeSet;
+// One layer's Hanan lines, by coordinate, each with the ranges along it that are free. Built once per search and then
+// only read, in the inner loop, so the lines sit sorted in one array rather than in a tree: the same reads as the
+// std::map it replaces (find, lower_bound, upper_bound, in-order iteration), without a pointer chase per step.
+class HananLines {
+  public:
+    typedef std::pair<int, IntRangeSet> value_type;
+    typedef std::vector<value_type>::const_iterator const_iterator;
+    typedef const_iterator iterator;
+    HananLines() = default;
+    HananLines& operator=(const std::map<int, IntRangeSet>& m)
+    {
+      _v.assign(m.begin(), m.end());
+      return *this;
+    }
+    bool empty() const { return _v.empty(); }
+    size_t size() const { return _v.size(); }
+    const_iterator begin() const { return _v.begin(); }
+    const_iterator end() const { return _v.end(); }
+    const_iterator lower_bound(const int k) const
+    {
+      return std::lower_bound(_v.begin(), _v.end(), k, [](const value_type& a, const int b) { return a.first < b; });
+    }
+    const_iterator upper_bound(const int k) const
+    {
+      return std::upper_bound(_v.begin(), _v.end(), k, [](const int a, const value_type& b) { return a < b.first; });
+    }
+    const_iterator find(const int k) const
+    {
+      auto it = lower_bound(k);
+      return (it != _v.end() && it->first == k) ? it : _v.end();
+    }
+  private:
+    std::vector<value_type> _v;
+};
 typedef std::set<Node*, NodeComp> NodeSet;
 // Binary min-heap whose elements know where they are (Node::_pqidx). A node
 // whose cost improves sifts up from its own slot, so the queue is never searched
@@ -528,6 +616,158 @@ class NodeTable {
     size_t size() const { return _used.size(); }
 };
 typedef std::vector<NodeTable> NodeMap;
+// The search's nodes, by layer and coordinates. Most of them sit on the Hanan grid of the current search, and those are
+// kept in a grid of rows: per layer and grid y, one row with a slot per grid x, laid out when first touched. A lookup
+// on the grid is two short binary searches over the grid lines, which stay in cache, and one load, where the hash
+// table was a cache miss per lookup on a search of millions of nodes. A node off the grid (a pin's own escape point, a
+// snapped end) goes in the per-layer hash table as before. Installing a new grid moves the nodes that exist to where
+// the new grid keeps them, so a node is always in exactly one place.
+class NodeStore {
+  private:
+    NodeMap _hash;                       // per layer: nodes off the grid
+    std::vector<int> _xs, _ys;           // the grid's coordinates, ascending
+    int _zlo{0}, _nz{0};
+    std::vector<int> _rowoff;            // ((z - _zlo) * |ys| + yi) -> first slot of its row in _cells, -1 none yet
+    std::vector<Node*> _cells;           // the rows laid out so far
+    std::vector<int> _rowsused;          // rows laid out, to reset them
+    size_t _ongrid{0};
+    static int indexOf(const std::vector<int>& v, const int c)
+    {
+      auto it = std::lower_bound(v.begin(), v.end(), c);
+      return (it != v.end() && *it == c) ? static_cast<int>(it - v.begin()) : -1;
+    }
+    Node** row(const int z, const int yi, const bool make)
+    {
+      const size_t r = static_cast<size_t>(z - _zlo) * _ys.size() + yi;
+      int off = _rowoff[r];
+      if (off < 0) {
+        if (!make) return nullptr;
+        off = static_cast<int>(_cells.size());
+        _cells.resize(_cells.size() + _xs.size(), nullptr);
+        _rowoff[r] = off;
+        _rowsused.push_back(static_cast<int>(r));
+      }
+      return _cells.data() + off;
+    }
+    bool onGridLayer(const int z) const { return z >= _zlo && z < _zlo + _nz; }
+  public:
+    // nodes on the grid's lines are kept in the grid; a slot, nullptr when the point is off the grid
+    Node** slot(const int x, const int y, const int z)
+    {
+      if (!onGridLayer(z)) return nullptr;
+      const int xi = indexOf(_xs, x);
+      if (xi < 0) return nullptr;
+      const int yi = indexOf(_ys, y);
+      if (yi < 0) return nullptr;
+      return row(z, yi, true) + xi;
+    }
+    Node* get(const int x, const int y, const int z) const
+    {
+      if (onGridLayer(z)) {
+        const int xi = indexOf(_xs, x);
+        const int yi = xi < 0 ? -1 : indexOf(_ys, y);
+        if (yi >= 0) {
+          const int off = _rowoff[static_cast<size_t>(z - _zlo) * _ys.size() + yi];
+          return off < 0 ? nullptr : _cells[off + xi];
+        }
+      }
+      return (z >= 0 && static_cast<size_t>(z) < _hash.size()) ? _hash[z].get(nodeKey(x, y)) : nullptr;
+    }
+    // A walk along one grid row (horizontal) or column, in ascending coordinate: the fixed line is found once and the
+    // moving index only advances, so each step is a compare or two instead of a binary search.
+    struct Cursor { int z{-1}, fixed{-1}; size_t k{0}; bool horiz{true}; };
+    Cursor cursor(const bool horiz, const int x, const int y, const int z) const
+    {
+      Cursor c;
+      c.horiz = horiz;
+      c.z = z;
+      if (onGridLayer(z)) c.fixed = horiz ? indexOf(_ys, y) : indexOf(_xs, x);
+      return c;
+    }
+    // the slot of the point at coordinate pos along the cursor's line, nullptr when it is off the grid; pos must not
+    // go down between calls on one cursor
+    Node** step(Cursor& c, const int pos)
+    {
+      if (c.fixed < 0) return nullptr;
+      const std::vector<int>& v = c.horiz ? _xs : _ys;
+      while (c.k < v.size() && v[c.k] < pos) ++c.k;
+      if (c.k == v.size() || v[c.k] != pos) return nullptr;
+      return c.horiz ? row(c.z, c.fixed, true) + c.k : row(c.z, static_cast<int>(c.k), true) + c.fixed;
+    }
+    // a node that slot() said is off the grid
+    void putOffGrid(const int x, const int y, const int z, Node* n) { _hash[z].put(nodeKey(x, y), n); }
+    void notePut() { ++_ongrid; }
+    template <typename F> void forEach(F f) const
+    {
+      for (auto& l : _hash) l.forEach(f);
+      for (const int r : _rowsused) {
+        const Node* const* p = _cells.data() + _rowoff[r];
+        for (size_t i = 0; i < _xs.size(); ++i) if (p[i]) f(const_cast<Node*>(p[i]));
+      }
+    }
+    // forget every node (the caller destroys them); the grid's lines are kept
+    void clear()
+    {
+      for (auto& l : _hash) l.clear();
+      for (const int r : _rowsused) _rowoff[r] = -1;
+      _rowsused.clear();
+      _cells.clear();
+      _ongrid = 0;
+    }
+    size_t layers() const { return _hash.size(); }
+    void resizeLayers(const size_t n) { _hash.clear(); _hash.resize(n); clear(); _xs.clear(); _ys.clear(); _nz = 0; _rowoff.clear(); }
+    // install the grid of a search: lines xs and ys (ascending) on layers zlo..zhi; existing nodes move to their place
+    void setGrid(std::vector<int> xs, std::vector<int> ys, const int zlo, const int zhi)
+    {
+      std::vector<Node*> keep;
+      forEach([&keep](Node* n) { keep.push_back(n); });
+      clear();
+      _xs.swap(xs);
+      _ys.swap(ys);
+      _zlo = zlo;
+      _nz = std::max(0, zhi - zlo + 1);
+      _rowoff.assign(static_cast<size_t>(_nz) * _ys.size(), -1);
+      for (Node* n : keep) {
+        Node** sl = slot(n->x(), n->y(), n->z());
+        if (sl) { *sl = n; ++_ongrid; }
+        else putOffGrid(n->x(), n->y(), n->z(), n);
+      }
+    }
+};
+// A set of nodeKeys, probed the way NodeTable is: the keys are already mixed, so their low bits index one array.
+// For the search's source and target membership tests, asked for every node it creates.
+class KeySet {
+  private:
+    std::vector<uint64_t> _slots;     // 0 marks an empty slot; a key of 0 is kept apart in _zero
+    size_t _mask{0}, _n{0};
+    bool _zero{false};
+  public:
+    void clear() { _slots.clear(); _mask = 0; _n = 0; _zero = false; }
+    void insert(const uint64_t k)
+    {
+      if (k == 0) { if (!_zero) { _zero = true; ++_n; } return; }
+      if ((_n + 1) * 2 > _slots.size()) {
+        std::vector<uint64_t> old;
+        old.swap(_slots);
+        _slots.assign(old.empty() ? 16 : old.size() * 2, 0);
+        _mask = _slots.size() - 1;
+        for (auto o : old) if (o) { size_t i = o & _mask; while (_slots[i]) i = (i + 1) & _mask; _slots[i] = o; }
+      }
+      size_t i = k & _mask;
+      while (_slots[i]) { if (_slots[i] == k) return; i = (i + 1) & _mask; }
+      _slots[i] = k;
+      ++_n;
+    }
+    size_t count(const uint64_t k) const
+    {
+      if (k == 0) return _zero ? 1 : 0;
+      if (_slots.empty()) return 0;
+      for (size_t i = k & _mask;; i = (i + 1) & _mask) {
+        if (!_slots[i]) return 0;
+        if (_slots[i] == k) return 1;
+      }
+    }
+};
 bool replay(class Router& r, const std::string& leffile, const int uu, const bool detour,
     const std::string& ndrfile, const DRC::LayerInfo& lf);
 
@@ -540,22 +780,24 @@ class Router {
   private:
     PriorityQueue _pq;
     std::vector<int> _gridposbuf;
+    std::vector<size_t> _gridrunbuf, _gridrunbuf2;
+    mutable Geom::Rects _viaNbrs;   // isViaValid's neighbour list, reused so a query does not allocate   // expandNode's merge of gridpos's ascending runs
     NodeSet _sources, _targets;
     // flat and hashed copies of _sources and _targets for the search, rebuilt when _tgen (moved on every change to
     // either set) no longer matches the copies' generation
     mutable std::vector<const Node*> _tvec;
     mutable std::vector<int> _txs, _tys;
-    mutable std::vector<std::unordered_set<uint64_t>> _tset, _sset;   // per layer, by nodeKey: sets compare coordinates
+    mutable std::vector<KeySet> _tset, _sset;   // per layer, by nodeKey: sets compare coordinates
     mutable unsigned long _tvecgen{0};
     unsigned long _tgen{1};
     mutable CostType _tunit{0};
-    mutable std::vector<CostType> _tlbh, _tlbv, _tlbvia, _tlb;
+    mutable std::vector<CostType> _tlbh, _tlbv, _tlbvia, _tlb, _tsh, _tsv, _tsvia;
     mutable int _tlayers{0};
     void refreshTargetIndex() const
     {
       if (_tvecgen == _tgen) return;
       _tvec.assign(_targets.begin(), _targets.end());
-      auto keys = [](std::vector<std::unordered_set<uint64_t>>& k, const NodeSet& from) {
+      auto keys = [](std::vector<KeySet>& k, const NodeSet& from) {
         for (auto& l : k) l.clear();
         for (auto* m : from) {
           if (m->z() < 0) continue;
@@ -565,6 +807,8 @@ class Router {
       };
       keys(_tset, _targets);
       keys(_sset, _sources);
+      for (auto* m : _sources) { auto* w = const_cast<Node*>(m); if (w->_memgen != _tgen) { w->_memgen = _tgen; w->_membits = 0; } w->_membits |= 1; }
+      for (auto* m : _targets) { auto* w = const_cast<Node*>(m); if (w->_memgen != _tgen) { w->_memgen = _tgen; w->_membits = 0; } w->_membits |= 2; }
       _txs.clear();
       _tys.clear();
       for (auto* t : _targets) { _txs.push_back(t->x()); _tys.push_back(t->y()); }
@@ -574,10 +818,11 @@ class Router {
       }
       _tunit = _cf.unitLowerBound();
       _cf.layerPairBounds(_tlbh, _tlbv, _tlbvia);
+      _cf.sameLayerBounds(_tsh, _tsv, _tsvia);
       _tlayers = _cf.layerCount();
       _tvecgen = _tgen;
     }
-    NodeMap _nodes;
+    NodeStore _nodes;
     // Nodes are created and released in bulk -- thousands per search, all torn
     // down together by flushNodes -- so they come out of chunked storage rather
     // than one malloc each. The chunks themselves are kept and reused across
@@ -620,7 +865,7 @@ class Router {
     Geom::Rects _corridorBands;
 
     CostFn _cf;
-    std::vector<std::map<int, IntRangeSet>> _hanangridh, _hanangridv;
+    std::vector<HananLines> _hanangridh, _hanangridv;
     Geom::Rect _bbox, _mbox;
     const Node *_sol;
     bool _lastSolFound{false};
@@ -639,6 +884,7 @@ class Router {
     size_t _moduleExpansions{0};
     long _sollen{0};
     size_t _maxExpansions{100000};
+    long long _deadlineNs{0};       // steady_clock ns; 0: no deadline (-deadline)
     std::vector<int> _aboveViaLayer, _belowViaLayer;
     Geom::LayerRects _sameNetCuts;
     const DRC::LayerInfo& _lf;
@@ -658,6 +904,7 @@ class Router {
     // met a second time skips its forward search and runs the reverse one to
     // its budget -- more work than the first time, for the same answer.
     std::map<unsigned long long, size_t> _drainedSearches;
+    std::set<unsigned long long> _budgetSearches;   // those that failed by running out of expansions
     size_t _memoHits{0};
     std::string _modname, _netname;
     int _uu;
@@ -687,7 +934,10 @@ class Router {
     bool _viaRotate{true};         // -noviarotate: offer each single-cut via only as the layer file draws it
     bool _seedCorridor{true};      // -noseed clears it
     bool _satFirst{false};
-    int _gridprune{0};     // collapse grid coordinates closer than this % of pitch
+    int _gridprune{GRID_PRUNE};    // -gridprune: where grid lines are denser, keep one per this % of the smallest pitch
+    bool _trialSearch{false};      // a rip-up's search, one of very many: no pass on the coarse grid
+    bool _fineGrid{false};         // the net being routed has a symmetric partner: its grid is not thinned, its pin escapes always are
+    bool _fullGridRetry{false};    // -fullgridretry: what finds no way on a thinned grid is searched once more on the full one
     bool _abutEscape{false};
     mutable size_t _abutSeen{0}, _abutAllowed{0};
     // Raw (un-bloated) obstacle rects touching a pin, cached per pin: the pads of
@@ -794,6 +1044,7 @@ class Router {
       return c;
     }
 
+    Node* createNodeOn(NodeStore::Cursor& c, const int x, const int y, const int z, const Node* parent);
     Node* createNode(const int x = 0, const int y = 0, const int z = 0,
         const Node* parent = nullptr, const int fcost = -1, const int tcost = -1, const int pen = 0);
 
@@ -885,6 +1136,9 @@ class Router {
       // a lower bound per target: the layer-pair costs between two layers, the cheapest unit on the node's own layer
       _tlb.resize(_tvec.size());
       size_t first = 0;
+      // same layer, off both axes, outside any relax zone: the bound with the window's vias in it, which deltaCost
+      // reaches but for half a via -- without them every target a bend's vias away was priced in full
+      const bool sameTight = n->z() >= 0 && n->z() < _tlayers && !_cf.relaxableAt(n->z(), n->x(), n->y());
       for (size_t i = 0; i < _tvec.size(); ++i) {
         const Node* t = _tvec[i];
         const long dx = std::labs(static_cast<long>(n->x()) - t->x()), dy = std::labs(static_cast<long>(n->y()) - t->y());
@@ -893,6 +1147,9 @@ class Router {
         } else if (t->z() != n->z() && n->z() < _tlayers && t->z() < _tlayers) {
           const int k = n->z() * _tlayers + t->z();
           _tlb[i] = _tlbh[k] * dx + _tlbv[k] * dy + _tlbvia[k];
+        } else if (sameTight && t->z() == n->z() && dx > 0 && dy > 0) {
+          const int z = n->z();
+          _tlb[i] = _tsh[z] * dx + _tsv[z] * dy + _tsvia[z];
         } else {
           _tlb[i] = _tunit * (dx + dy);
         }
@@ -936,24 +1193,19 @@ class Router {
     {
       clearPQ();
       ++_tgen;              // the flat target copy points at nodes about to be destroyed
-      for (auto& l : _nodes) {
-        l.forEach([&](Node* n) {
-          n->~Node();
+      _nodes.forEach([&](Node* n) {
+        n->~Node();
 #if DEBUG
-          _nodeset.erase(n);
+        _nodeset.erase(n);
 #endif
-        });
-        l.clear();
-      }
+      });
+      _nodes.clear();
       resetNodePool();   // storage stays, the objects in it are gone
       // The maps above were cleared, which keeps their bucket arrays. Destroying
       // and rebuilding the vector would throw those away and make every wire
       // rehash its way back up from zero buckets -- the cost of that grows with
       // the design, so per-expansion cost degrades as blocks get larger.
-      if (_nodes.size() != static_cast<size_t>(_maxLayer) + 1) {
-        _nodes.clear();
-        _nodes.resize(_maxLayer + 1);
-      }
+      if (_nodes.layers() != static_cast<size_t>(_maxLayer) + 1) _nodes.resizeLayers(_maxLayer + 1);
       // these maps are keyed by Node*, which are gone now
       _endextnxmin.clear();
       _endextnymin.clear();
@@ -973,9 +1225,9 @@ class Router {
     Geom::PointWidthSet findBoundaryPoints(const Geom::Rect& r, const int z, const Direction dir,
         const Geom::PointWidthSet& centre) const;
 
-    bool isTarget(const Node* n) const { refreshTargetIndex(); return inKeys(_tset, n); }
-    bool isSource(const Node* n) const { refreshTargetIndex(); return inKeys(_sset, n); }
-    static bool inKeys(const std::vector<std::unordered_set<uint64_t>>& s, const Node* n)
+    bool isTarget(const Node* n) const { refreshTargetIndex(); return n->_memgen == _tvecgen && (n->_membits & 2); }
+    bool isSource(const Node* n) const { refreshTargetIndex(); return n->_memgen == _tvecgen && (n->_membits & 1); }
+    static bool inKeys(const std::vector<KeySet>& s, const Node* n)
     {
       return n->z() >= 0 && static_cast<size_t>(n->z()) < s.size() && s[n->z()].count(nodeKey(n->x(), n->y())) > 0;
     }
@@ -987,11 +1239,11 @@ class Router {
     // pin node itself. These look up whatever node (if any) already exists at
     // (x,y,z) and test that node instead.
     bool isSourceAt(const int x, const int y, const int z) const {
-      const Node* m = _nodes[z].get(nodeKey(x, y));
+      const Node* m = _nodes.get(x, y, z);
       return m && isSource(m);
     }
     bool isTargetAt(const int x, const int y, const int z) const {
-      const Node* m = _nodes[z].get(nodeKey(x, y));
+      const Node* m = _nodes.get(x, y, z);
       return m && isTarget(m);
     }
     const Geom::Rect* pinShapeAt(const int x, const int y, const int z) const
@@ -1056,7 +1308,18 @@ class Router {
     // false means the search provably cannot reach any target. Only the false
     // answer is acted on, so over-connecting is safe and under-connecting is not.
     bool escapesConnected() const;
+    // HANAN_FAILWHERE=1: one FAILWHERE line per failed search, saying how far it got from its pins (see Router.cpp)
+    void failWhere(const char* why, const int attempt) const;
     static const int REACH_VISIT_LIMIT = 20000;
+    // Can the targets be boxed in? Asked once a forward search has spent PROBE_AFTER expansions: a walk back from the
+    // targets, over the same segments as escapesConnected but changing layer only where a via is legal. True is conclusive
+    // (the walk ran dry without meeting a source); false means it met one or gave up after PROBE_VIAS via checks.
+    // HANAN_PROBE=0 turns it off, HANAN_PROBE=check asks but searches on, and reports a wrong answer.
+    bool targetsBoxedIn() const;
+    static const size_t PROBE_AFTER = 1000;
+    static const int PROBE_VIAS = 4000;
+    static const int GRID_PRUNE = 50;        // -gridprune's default, percent of the smallest pitch
+    static const int COARSE_PITCH = 200;      // findSol's last pass, percent of the smallest pitch
     void buildSol(Geom::LayerRects& sol);
     int roundup(const int x) const
     {
@@ -1098,6 +1361,14 @@ class Router {
     // base (non-NDR) width/space, valid before any net's updatendr() runs.
     int baseWidthX(const int z) const { return (z >= 0 && z < static_cast<int>(_widthx.size())) ? _widthx[z] : 0; }
     int baseWidthY(const int z) const { return (z >= 0 && z < static_cast<int>(_widthy.size())) ? _widthy[z] : 0; }
+    // {width, space} rules of a metal beside wide metal; empty for a cut layer or a metal without one
+    const std::vector<std::pair<int, int>>& wideSpaces(const int z) const
+    {
+      static const std::vector<std::pair<int, int>> none;
+      const auto& ls = _lf.layers();
+      if (z < 0 || z >= static_cast<int>(ls.size()) || !ls[z]->isMetal()) return none;
+      return static_cast<const DRC::MetalLayer*>(ls[z])->wideSpaces();
+    }
     int drcSpaceX(const int z) const { return (z >= 0 && z < static_cast<int>(_drcspacex.size())) ? _drcspacex[z] : 0; }
     // whether cut layer a joins metal b, or cut layer b joins metal a
     bool viaJoins(const int a, const int b) const
@@ -1213,7 +1484,7 @@ class Router {
     void setModName(const std::string& n)
     {
       // obstacles differ from block to block, so nothing carries over
-      if (n != _modname) { _failedSearches.clear(); _drainedSearches.clear(); _memoHits = 0; }
+      if (n != _modname) { _failedSearches.clear(); _drainedSearches.clear(); _budgetSearches.clear(); _memoHits = 0; }
       _modname = n;
     }
     size_t memoHits() const { return _memoHits; }
@@ -1232,6 +1503,19 @@ class Router {
     // had it been allowed to keep going.
     void setMaxExpansions(const size_t n) { _maxExpansions = n; }
     size_t maxExpansions() const { return _maxExpansions; }
+    // Wall-clock deadline for the whole run (-deadline seconds): past it every
+    // search stops where it is and the reorder passes end, so a block that cannot
+    // be finished in time still ends, with the nets it left open reported open.
+    static long long nowNs() {
+      return std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void setDeadlineIn(const double seconds) {
+      _deadlineNs = seconds > 0 ? nowNs() + static_cast<long long>(seconds * 1e9) : 0;
+    }
+    void setDeadlineNs(const long long ns) { _deadlineNs = ns; }
+    long long deadlineNs() const { return _deadlineNs; }
+    bool pastDeadline() const { return _deadlineNs > 0 && nowNs() >= _deadlineNs; }
     void resetModuleExpansions() { _moduleExpansions = 0; }
     void addModuleExpansions(const size_t n) { _moduleExpansions += n; }
     size_t moduleExpansions() const { return _moduleExpansions; }
@@ -1261,6 +1545,10 @@ class Router {
     int hopelessAfter() const { return _hopelessAfter; }
     void setGridPrune(const int p) { _gridprune = p; }
     int gridPrune() const { return _gridprune; }
+    void setFineGrid(const bool b) { _fineGrid = b; }
+    void setTrialSearch(const bool b) { _trialSearch = b; }
+    void setFullGridRetry(const bool b) { _fullGridRetry = b; }
+    bool fullGridRetry() const { return _fullGridRetry; }
     void setAbutEscape(const bool b) { _abutEscape = b; }
     bool abutEscape() const { return _abutEscape; }
     size_t abutSeen() const { return _abutSeen; }
@@ -1332,13 +1620,15 @@ class Router {
     // Two escape points closer together than one wire pitch are interchangeable:
     // no wire can use them as distinct tracks, yet each contributes its own pair
     // of Hanan lines. This is the cell size within which the second one is
-    // redundant. 0 means keep everything.
+    // redundant. 0 means keep everything, except for a net with a symmetric
+    // partner: from off-centre escapes the partner can mirror less of it.
     int escapeCellSize(const int z) const
     {
-      if (_escapePitchMul <= 0) return 0;
+      const int mul = _fineGrid ? std::max(1, _escapePitchMul) : _escapePitchMul;
+      if (mul <= 0) return 0;
       const int w = std::max(baseWidthX(z), baseWidthY(z));
       const int sp = std::max(baseSpaceX(z), baseSpaceY(z));
-      return (w + sp > 0) ? (_escapePitchMul * (w + sp)) : 0;
+      return (w + sp > 0) ? (mul * (w + sp)) : 0;
     }
     void setCornerEscape(const bool b) { _cornerEscape = b; }
     bool cornerEscape() const { return _cornerEscape; }
@@ -1354,6 +1644,7 @@ class Router {
     static const int SEED_ALL_POLYS_FROM_ATTEMPT = 3;
     static const int TRACE_SAMENET_FROM_ATTEMPT = 3;
     static const int BOUNDARY_ESCAPE_FROM_ATTEMPT = 3;
+    static const int LAST_MODE_FROM_ATTEMPT = 3;     // the latest of the three above
     void setAttemptNo(const int n) { _attemptno = n; }
     int attemptNo() const { return _attemptno; }
     static bool seedAllPolysAt(const int n) { return n >= SEED_ALL_POLYS_FROM_ATTEMPT; }

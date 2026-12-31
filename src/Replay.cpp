@@ -163,6 +163,10 @@ bool replay(Router& r, const std::string& leffile, const int uu, const bool deto
         rules(m);
         auto ip = m.find("use_pin_width");
         if (ip != m.end()) pinwidth = static_cast<int>(*ip) != 0;
+        auto is = m.find("symmetric_nets");
+        if (is != m.end()) for (auto& pr : *is) {      // such a net's grid is not thinned
+          if (pr.is_array() && pr.size() >= 2 && (pr[0] == netname || pr[1] == netname)) r.setFineGrid(true);
+        }
         auto in = m.find("nets");
         if (in == m.end()) break;
         for (auto& n : *in) {

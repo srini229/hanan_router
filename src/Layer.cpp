@@ -66,6 +66,14 @@ LayerInfo::LayerInfo(const std::string& ljfile, const int uu) : _sbottom{nullptr
             if (it != l.end() && it->is_number()) mlayer->setWidth(static_cast<int>(*it) * uu);
             it = l.find("MinSpacing");
             if (it != l.end() && it->is_number()) mlayer->setMinSpace(static_cast<int>(*it) * uu);
+            it = l.find("WideSpacing");    // [{"Width": w, "Space": s}, ...]
+            if (it != l.end() && it->is_array()) {
+              for (auto& ws : *it) {
+                const int w = ws.is_object() ? ws.value("Width", 0) : 0, s = ws.is_object() ? ws.value("Space", 0) : 0;
+                if (w > 0 && s > 0) mlayer->addWideSpace(w * uu, s * uu);
+                else CERR << "layer " << name << " : WideSpacing entry without a Width and a Space ignored\n";
+              }
+            }
             for (const char* key : {"minArea", "min_area", "MinArea"}) {   // um^2
               it = l.find(key);
               if (it != l.end() && it->is_number()) mlayer->setMinArea(static_cast<long long>(static_cast<double>(*it) * uu * uu));

@@ -447,6 +447,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
     };
     // Keep each pair's first net ahead of its second in the routing order so the
     // guide (the first net's mirrored route) exists when the second is routed.
+    bool symGrouped = !_selfsyms.empty() && _routeorder.empty();
     auto enforceSymOrder = [&](NetsVec& order) {
       for (auto& sp : _sympairs) {
         auto ita = std::find(order.begin(), order.end(), sp.first);
@@ -462,7 +463,8 @@ void Module::route(Router::Router& router, const std::string& outdir)
       // half and its mirror, keeps exact symmetry around the pair. strong_arm_latch: with CLK and TAIL ahead of
       // OUTN/OUTP, or VDD and VSS, OUTP's crossover did not close and the block took three attempts; in this
       // order it routes in one. Without self-symmetric nets, or with a routing_order given, it is left as it was.
-      if (_selfsyms.empty() || !_routeorder.empty()) return;
+      // The reorder loop gives the grouping up (symGrouped = false) for a net it cannot move up otherwise.
+      if (!symGrouped) return;
       NetsVec pairs, selfs, rest;
       for (Net* n : order) {
         bool inPair = false;
@@ -1103,6 +1105,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
                 myrouter.setModName(_name);
                 myrouter.setusepinwidth((_usepinwidth == 1) ? true : false);
                 myrouter.setMaxExpansions(router.maxExpansions());
+                myrouter.setDeadlineNs(router.deadlineNs());
                 myrouter.setEscapePitchMul(router.escapePitchMul());
                 myrouter.setPruneEscapes(router.pruneEscapes());
                 myrouter.setViaAlign(router.viaAlign());
@@ -1395,6 +1398,10 @@ void Module::route(Router::Router& router, const std::string& outdir)
       };
       std::set<size_t> placed;                 // nets the rip-up under way has put down: the rest go around them
       std::set<const Net*> pinLimited;         // no path even through the other nets' wires
+      // A crossed net loses only the connections in the way; once a round of that closes nothing, whole nets are
+      // ripped up, since the wires left in place may be what blocks the rest.
+      static const char* const wholeEnv = getenv("HANAN_RIP_WHOLE");      // 1: whole nets from the start, 0: never
+      bool wholeNets = wholeEnv && std::atoi(wholeEnv) == 1;
       // Net i, open or ripped up, is routed as if the wires of the nets that may still move were not there; those it
       // crosses are ripped up and routed again around it, each by this same means if it must be, `depth` levels
       // down. Where one of them cannot be, net i is tried again going around that one. On false nothing is changed.
@@ -1450,17 +1457,24 @@ void Module::route(Router::Router& router, const std::string& outdir)
           if (depth <= 0) { rollback(mark); return false; }
           std::vector<Geom::LayerRects> had;
           std::vector<char> wasOpen;
+          std::map<size_t, size_t> kept;           // victim -> connections left in place
           for (const size_t k : victims) {
             touch(k);
             had.push_back(nets[k]->routeShapes());
             wasOpen.push_back(nets[k]->unrouted() ? 1 : 0);
-            nets[k]->clearRoutes();
+            // only what is in the way, and what hangs on it: a supply or clock net has tens of connections
+            if (wholeNets) nets[k]->clearRoutes();
+            else {
+              kept[k] = nets[k]->clearWires([&](const Geom::LayerRects& w) { return crosses(v, added, w); });
+              COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << ' ' << indent << "net=" << nets[k]->name() << " : "
+                   << kept[k] << " connection(s) left in place\n";
+            }
           }
           placed.insert(i);
           size_t lost = nets.size();
           for (size_t vi = 0; vi < victims.size() && lost == nets.size(); ++vi) {
             const size_t k = victims[vi];
-            routeNet(k, othersOf(k), &had[vi]);
+            routeNet(k, othersOf(k), &had[vi], kept[k] > 0);
             // a net that was open before is no loss if it stays open; one that was routed has to route again
             if (nets[k]->unrouted() && !wasOpen[vi] && !close(k, depth - 1)) lost = k;
           }
@@ -1496,7 +1510,10 @@ void Module::route(Router::Router& router, const std::string& outdir)
           COUT_AT(LogLevel::NET) << "RIPUP module=" << _name << " net=" << nets[i]->name() << " : routed, and "
                << moved.size() << " net(s) routed again around it\n";
         }
-        if (!progress) break;
+        if (!progress) {
+          if (wholeNets || wholeEnv) break;
+          wholeNets = true;
+        }
       }
       const int closed = openAtStart - countUnrouted();
       if (openAtStart > 0)
@@ -1593,7 +1610,9 @@ void Module::route(Router::Router& router, const std::string& outdir)
     router.resetModuleExpansions();
     AttemptState bestState = stateOfNext();   // the attempt the best result came from
     AttemptState liveState = bestState;       // the attempt the live routes came from
+    const long long baseStartNs = Router::Router::nowNs();
     int bestUnrouted = attempt();
+    const long long baseNs = Router::Router::nowNs() - baseStartNs;   // what one more pass costs
     const size_t baseExpansions = router.moduleExpansions();
 
     // If nets remain open, the net ordering is usually to blame: a net routed
@@ -1608,7 +1627,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
            << router.reorderPasses() << '\n';
     }
     const size_t pinned = _routeorder.size();
-    if (bestUnrouted > 0 && passes > 0 && nets.size() > pinned + 1) {
+    if (bestUnrouted > 0 && passes > 0 && (pinned > 0 || nets.size() > 1)) {
       COUT_AT(LogLevel::NET) << "module " << _name << " has " << bestUnrouted
            << " unrouted net(s); promoting blocked nets up the routing order (up to "
            << passes << " pass(es))\n";
@@ -1617,15 +1636,20 @@ void Module::route(Router::Router& router, const std::string& outdir)
       std::unordered_map<const Net*, int> baseIdx;      // original tail position (tie-break)
       for (size_t i = pinned; i < nets.size(); ++i) baseIdx[nets[i]] = static_cast<int>(i);
 
+      // Symmetric pairs, then self-symmetric nets, then the rest: kept while promoting an open net changes the
+      // order. Where it puts the net back behind the pairs, the promotion is lost, and so would every random
+      // order's be: the grouping is given up, only each pair's own order stays (a strongarm comparator's
+      // self-symmetric clock stayed open behind five pairs that had closed the way to its pins).
       auto normalize = [&](NetsVec o) -> NetsVec {
         enforceAvoidOrder(o);
         if (!_sympairs.empty() || !_selfsyms.empty()) enforceSymOrder(o);
         return o;
       };
-      auto openTail = [&]() -> NetsVec {          // nets the live routes left open
+      // nets the live routes left open, those of the routing_order too: their place is fixed, but a later attempt
+      // routes with other modes (same-net tracing, boundary escapes) that may be all they need
+      auto openAll = [&]() -> NetsVec {
         NetsVec o;
-        for (size_t i = pinned; i < nets.size(); ++i) {
-          Net* v = nets[i];
+        for (Net* v : nets) {
           if (!v->excluded() && v->routable() && v->unrouted()) o.push_back(v);
         }
         return o;
@@ -1637,7 +1661,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         return OrderKey(Router::Router::attemptMode(attemptNo + 1), o);
       };
       std::map<OrderKey, NetsVec> tried;          // (mode, ordering) -> nets it left open
-      NetsVec openNets = openTail();              // open nets of the latest ordering
+      NetsVec openNets = openAll();              // open nets of the latest ordering
       tried[OrderKey(Router::Router::attemptMode(attemptNo), nets)] = openNets;
 
       std::mt19937 rng(0);
@@ -1656,17 +1680,30 @@ void Module::route(Router::Router& router, const std::string& outdir)
           router.setRSMTCorridor(false);
         }
         if (openNets.empty()) break;
+        // -deadline: a pass is started only if it and a re-route of the best ordering
+        // (each about as long as the base route) still fit, so none is cut short
+        if (router.deadlineNs() > 0 && Router::Router::nowNs() + 2 * baseNs + baseNs / 2 > router.deadlineNs()) {
+          COUT << "module " << _name << " : no time for another reorder pass before the deadline; stopping at "
+               << pass << '\n';
+          break;
+        }
         for (Net* v : openNets) ++blockCount[v];
 
         if (!randomOrder) {
-          NetsVec newOrder = nets;
-          std::stable_sort(newOrder.begin() + pinned, newOrder.end(),
+          NetsVec promoted = nets;
+          std::stable_sort(promoted.begin() + pinned, promoted.end(),
             [&](const Net* a, const Net* b) {
               const int ba = blockCount[a], bb = blockCount[b];
               if (ba != bb) return ba > bb;
               return baseIdx[a] < baseIdx[b];
             });
-          newOrder = normalize(std::move(newOrder));
+          NetsVec newOrder = normalize(promoted);
+          if (newOrder == nets && symGrouped) {
+            symGrouped = false;
+            COUT_AT(LogLevel::NET) << "module " << _name << " : the symmetric nets' place in the order holds the"
+                 " open net(s) back; promoting them ahead of it\n";
+            newOrder = normalize(std::move(promoted));
+          }
           if (newOrder == nets) {
             randomOrder = true;
             COUT_AT(LogLevel::NET) << "module " << _name << " : promotion converged after " << pass
@@ -1689,6 +1726,18 @@ void Module::route(Router::Router& router, const std::string& outdir)
             cand = normalize(std::move(cand));
             found = (tried.find(keyFor(cand)) == tried.end());
           }
+          if (!found && pinned > 0) {
+            // every order the routing_order leaves has been routed in this mode: go on to the attempt that starts
+            // the next one, with the order as it is
+            const int mode = Router::Router::attemptMode(attemptNo + 1);
+            int n = attemptNo + 1;
+            while (n <= Router::Router::LAST_MODE_FROM_ATTEMPT && Router::Router::attemptMode(n) == mode) ++n;
+            if (n <= Router::Router::LAST_MODE_FROM_ATTEMPT) {
+              attemptNo = n - 1;
+              cand = nets;
+              found = (tried.find(keyFor(cand)) == tried.end());
+            }
+          }
           if (!found) break;      // nothing left that has not already been routed
           nets = std::move(cand);
         }
@@ -1696,7 +1745,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
         const OrderKey key = keyFor(nets);
         liveState = stateOfNext();
         const int u = attempt();
-        openNets = openTail();
+        openNets = openAll();
         tried[key] = openNets;
         ++pass;
         COUT_AT(LogLevel::NET) << "  reorder pass " << pass << "/" << passes << " : "
@@ -1717,7 +1766,11 @@ void Module::route(Router::Router& router, const std::string& outdir)
       if (reroute) {
         COUT_AT(LogLevel::NET) << "module " << _name << " : re-routing with best ordering ("
              << bestUnrouted << " unrouted)\n";
+        // the time for it was kept back from the passes: it is not cut by -deadline
+        const long long deadline = router.deadlineNs();
+        router.setDeadlineNs(0);
         attempt(&bestState);
+        router.setDeadlineNs(deadline);
         liveState = bestState;
       }
     }
@@ -1727,7 +1780,7 @@ void Module::route(Router::Router& router, const std::string& outdir)
     // result get a debug LEF (pins/srcs/tgts/obstacles). 'nets' already holds the
     // best (final) ordering, and the attempt is replayed as the one it came from,
     // so this attempt is deterministic and identical.
-    if (dumpOpen && countUnrouted() > 0) {
+    if (dumpOpen && countUnrouted() > 0 && !router.pastDeadline()) {
       router.setDumpOpenNets(true);
       attempt(&bestState);
       router.setDumpOpenNets(false);
