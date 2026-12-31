@@ -1,5 +1,6 @@
 #ifndef PLACEMENT_H_
 #define PLACEMENT_H_
+#include <functional>
 #include <fstream>
 #include "Geom.h"
 #include "Layer.h"
@@ -123,6 +124,16 @@ class Net {
     std::string _name;
     PinSet _pins, _vpins;
     Geom::LayerRects _routeshapeswithpins, _routeshapes, _obstacles;
+    // The connections route() made, one by one: _routeshapes is their sum. A net with a route from elsewhere
+    // (setRoute) or through a virtual pin does not have them all, and is ripped up whole (_wiresWhole false).
+    struct Wire {
+      const Port *a, *b;
+      Geom::LayerRects shapes;
+      long len;
+    };
+    std::vector<Wire> _wires;
+    bool _wiresWhole{true};
+    std::vector<size_t> connected() const;
     Router::Vias _vias;
     Geom::Rect _bbox;
     unsigned int _unroute : 1;
@@ -152,6 +163,8 @@ class Net {
     long _wirelen{0};               // routed metal centreline length
     std::vector<LengthRule> _lengthRules;                  // NDR lengths
     bool _quick{false};                                    // see setQuick
+    bool _openOnly{false};         // routeOpenOnly() is under way
+    bool _paired{false};                                   // see setPaired
     const std::set<int>* _gridX{nullptr};                 // see setGridLines
     const std::set<int>* _gridY{nullptr};
   public:
@@ -165,6 +178,8 @@ class Net {
     const PinSet& virtualpins() const { return _vpins; }
     void addPin(const Pin* p) { _pins.insert(p); }
     void clearPins() { _pins.clear(); }
+    // a net of a symmetric pair is routed on the full grid: thinned, its partner's mirror has fewer lines to follow
+    void setPaired() { _paired = true; }
     // route a subset of the pins (one half of a self-symmetric net), then put the full set back
     void setPins(const PinSet& p) { _pins = p; }
     // a virtual pin for one routing call (the kept pieces of a symmetric partner's mirror); removeVirtualPin drops it
@@ -198,6 +213,8 @@ class Net {
     const Geom::Rects& corridorEdges() const { return _corridorEdges; }
     Geom::LayerRects dropSameNetObstacles(const Geom::LayerRects& obs) const;
     Geom::LayerRects ownMetalShapes() const;
+    // the room beyond this net's own spacing that the wide metal among `obs` needs
+    Geom::LayerRects wideMetalMargin(const Router::Router& router, const std::vector<const Geom::LayerRects*>& obs) const;
     Geom::LayerRects trimWallToOwnMetal(const Geom::LayerRects& wall) const;
     bool unrouted() const { return _unroute ? true : false; }
     const std::vector<std::string>& openWires() const { return _openwires; }
@@ -245,6 +262,8 @@ class Net {
     {
       _routeshapes.clear();
       _routeshapeswithpins.clear();
+      _wires.clear();
+      _wiresWhole = true;
       _wirelen = 0;
       _bbox = Geom::Rect();
       _unroute = 1;
@@ -253,6 +272,10 @@ class Net {
         ps.first->setShapes(ps.second);
       }
     }
+    // Remove the connections `hit` holds for, and those that then no longer join their two ports (they ended on one
+    // removed), and leave the rest; with all of them gone, or not known one by one, as clearRoutes(). The net is
+    // open after it. Returns how many connections are left.
+    size_t clearWires(const std::function<bool(const Geom::LayerRects&)>& hit);
     // A net's routing as it stands, to put back if a rip-up does not pay: the wires, and the ports that hold them too.
     // Covers the ports snapshotRoutes() saw, so not a net with a temporary virtual pin (a symmetric pair's).
     struct RouteState {
@@ -262,12 +285,15 @@ class Net {
       bool unroute{true};
       std::vector<std::string> openwires;
       std::vector<Geom::LayerRects> ports;
+      std::vector<Wire> wires;
+      bool wiresWhole{true};
     };
     RouteState saveRoutes() const
     {
       RouteState s;
       s.shapes = _routeshapes; s.withPins = _routeshapeswithpins; s.wirelen = _wirelen; s.bbox = _bbox;
       s.unroute = _unroute ? true : false; s.openwires = _openwires;
+      s.wires = _wires; s.wiresWhole = _wiresWhole;
       s.ports.reserve(_pinSnapshot.size());
       for (auto& ps : _pinSnapshot) s.ports.push_back(ps.first->shapes());
       return s;
@@ -276,14 +302,17 @@ class Net {
     {
       _routeshapes = s.shapes; _routeshapeswithpins = s.withPins; _wirelen = s.wirelen; _bbox = s.bbox;
       _unroute = s.unroute ? 1 : 0; _openwires = s.openwires;
+      _wires = s.wires; _wiresWhole = s.wiresWhole;
       for (size_t i = 0; i < _pinSnapshot.size() && i < s.ports.size(); ++i) _pinSnapshot[i].first->setShapes(s.ports[i]);
     }
     // Route the connections still open and leave the wires there are: route() then starts from the ports as they
-    // stand, which hold those wires, so a connection already made is found at once and adds nothing.
+    // stand, which hold those wires, and two ports they join are passed over.
     void routeOpenOnly(Router::Router& r, const Geom::LayerRects& l1, const Geom::LayerRects& l2, const Geom::LayerRects& l3, const int uu, const Geom::Rect& bbox, const std::string& modname)
     {
       const long len = _wirelen;
+      _openOnly = true;
       route(r, l1, l2, l3, true, uu, bbox, modname);
+      _openOnly = false;
       _wirelen += len;
     }
     // Rip-up's routes: held to the net's Steiner corridor, widened once, and given up after that.
@@ -314,6 +343,7 @@ class Net {
     {
       _unroute = 0;
       _openwires.clear();
+      _wiresWhole = false;
       _wirelen = wirelen;
       for (auto virt : {true, false})
         for (auto& pin : (virt ? _vpins : _pins))
@@ -663,6 +693,8 @@ class Module {
         return;
       }
       _sympairs.push_back(SymPair{na, nb, orient, pos});
+      na->setPaired();
+      nb->setPaired();
     }
     void addSelfSymmetric(const std::string& name, const int orient, const long pos2)
     {

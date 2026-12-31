@@ -47,6 +47,7 @@ class MetalLayer : public Layer {
     int _e2e, _offset, _minSpace;
     long long _minArea{0};
     Direction _dir;
+    std::vector<std::pair<int, int>> _wideSpaces;   // {width, space}: metal wider than width both ways keeps space ("WideSpacing")
     float _unitC{0};      // capacitance to substrate of a width-_width wire, aF/um (layers.json "UnitC")
   public:
     MetalLayer(const std::string& name, const float mur, const float lr, const float ur)
@@ -59,6 +60,8 @@ class MetalLayer : public Layer {
     }
     int minSpace() const { return _minSpace; }
     void setMinSpace(const int s) { _minSpace = s; }
+    const std::vector<std::pair<int, int>>& wideSpaces() const { return _wideSpaces; }
+    void addWideSpace(const int w, const int s) { _wideSpaces.emplace_back(w, s); }
     void setPitch(const int p) {_pitch = p;}
     void setWidth(const int w) {_width = w;}
     void setMinL(const int l) {_minL = l;}

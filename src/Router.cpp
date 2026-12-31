@@ -527,8 +527,7 @@ Router::Router(const DRC::LayerInfo& lf) : _cf{lf}, _sol{nullptr}, _minLayer{INT
   }
   _maxRoutingLayer = static_cast<int>(_widthx.size()) - 1;
   COUT_AT(LogLevel::ELEMENT) << "min routing layer : " << LAYER_NAMES[_minLayer] << " max routing layer : " << LAYER_NAMES[_maxLayer] << '\n';
-  _nodes.clear();
-  _nodes.resize(_maxLayer + 1);
+  _nodes.resizeLayers(_maxLayer + 1);
   constructVias();
 }
 
@@ -601,15 +600,28 @@ CostType Router::guideDeviation(const int x, const int y, const int z) const
   return d < 0 ? 0 : static_cast<CostType>(d + (dz == INT_MAX ? 0 : dz * pitch));
 }
 
+// createNode for a point met in a walk along a grid line (see NodeStore::step)
+Node* Router::createNodeOn(NodeStore::Cursor& c, const int x, const int y, const int z, const Node* parent)
+{
+  Node** sl = _nodes.step(c, c.horiz ? x : y);
+  if (!sl) return createNode(x, y, z, parent);
+  if (!*sl) {
+    *sl = allocNode(x, y, z, -1, -1, parent, 0);
+    _nodes.notePut();
+  }
+  return *sl;
+}
+
 Node* Router::createNode(const int x, const int y, const int z,
     const Node* parent, const int fcost, const int tcost, const int pen)
 {
-  const uint64_t coord = nodeKey(x, y);
   if (z < _minLayer || z > _maxLayer) COUT << "ERROR in layer no : " << z << '\n';
-  Node* n = _nodes[z].get(coord);
+  Node** sl = _nodes.slot(x, y, z);
+  Node* n = sl ? *sl : _nodes.get(x, y, z);
   if (!n) {
     n = allocNode(x, y, z, fcost, tcost, parent, pen);
-    _nodes[z].put(coord, n);
+    if (sl) { *sl = n; _nodes.notePut(); }
+    else _nodes.putOffGrid(x, y, z, n);
 #if DEBUG
     _nodeset.insert(n);
     COUT << "creating new node : " << x << ',' << y << ',' << z << '\n';
@@ -936,7 +948,7 @@ void Router::addSourceTarget(const Geom::Rect& r, const int z, const bool src)
       for (auto& bp : findBoundaryPoints(r, z, dir, points)) {
         const auto coord = std::make_pair(bp.first.x(), bp.first.y());
         if (points.find(bp) != points.end()) continue;
-        if (_nodes[z].get(nodeKey(coord.first, coord.second)) && !boundaryAdded.count(coord)) continue;
+        if (_nodes.get(coord.first, coord.second, z) && !boundaryAdded.count(coord)) continue;
         bpoints.insert(bp);
         boundaryAdded.insert(coord);
       }
@@ -1102,10 +1114,11 @@ void Router::setexpand(Node* newn, const Node* parent) const
     if (newn->z() < parent->z() || newn->z() >= _maxLayer || newn->z() <_minLayer) newn->expand(UP, false);
     else {
       if (newn->upVia() == nullptr) {
-        auto v = isViaValid(newn, true);
+        auto v = (newn->_viaNone & 1) ? nullptr : isViaValid(newn, true);
         if (v) {
           newn->upVia(v);
         } else {
+          newn->_viaNone |= 1;
           newn->expand(UP, false);
         }
       }
@@ -1119,10 +1132,11 @@ void Router::setexpand(Node* newn, const Node* parent) const
     }
     else {
       if (newn->dnVia() == nullptr) {
-        auto v = isViaValid(newn, false);
+        auto v = (newn->_viaNone & 2) ? nullptr : isViaValid(newn, false);
         if (v) {
           newn->dnVia(v);
         } else {
+          newn->_viaNone |= 2;
           newn->expand(DOWN, false);
         }
         if (inDebugXYBox(newn->x(), newn->y())) {
@@ -1416,8 +1430,27 @@ void Router::expandNode(const Node* n1)
   // the iteration order is exactly what the old std::set gave
   std::vector<int>& gridpos = _gridposbuf;
   gridpos.clear();
-  auto orderGridPos = [&gridpos]() {
-    std::sort(gridpos.begin(), gridpos.end());
+  // Each of the lists appended to it (grid lines above and below, target and crossing
+  // coordinates) comes out ascending, so the runs are merged, not the whole sorted.
+  std::vector<size_t>& runs = _gridrunbuf;
+  std::vector<size_t>& merged = _gridrunbuf2;
+  auto orderGridPos = [&gridpos, &runs, &merged]() {
+    runs.clear();
+    runs.push_back(0);
+    for (size_t i = 1; i < gridpos.size(); ++i)
+      if (gridpos[i] < gridpos[i - 1]) runs.push_back(i);
+    runs.push_back(gridpos.size());
+    while (runs.size() > 2) {
+      const size_t k = runs.size() - 1;        // runs[r] .. runs[r + 1] is run r
+      merged.clear();
+      merged.push_back(runs[0]);
+      for (size_t r = 0; r + 2 <= k; r += 2) {
+        std::inplace_merge(gridpos.begin() + runs[r], gridpos.begin() + runs[r + 1], gridpos.begin() + runs[r + 2]);
+        merged.push_back(runs[r + 2]);
+      }
+      if (k % 2) merged.push_back(runs[k]);
+      runs.swap(merged);
+    }
     gridpos.erase(std::unique(gridpos.begin(), gridpos.end()), gridpos.end());
   };
   if (n->expandwest()) {
@@ -1438,12 +1471,13 @@ void Router::expandNode(const Node* n1)
     getTargetGrid(gridpos, n, false, snapc);
     getCrossGrid(gridpos, n, false, snapc);
     orderGridPos();
+    auto cur = _nodes.cursor(true, n->x(), n->y(), n->z());
     for (auto &pos : gridpos) {
 #if DEBUG
       COUT << "\t\tgrid pos : " << pos << '\n';
 #endif
       if (pos < n->x()) {
-        newn = createNode(pos, n->y(), n->z(), n);
+        newn = createNodeOn(cur, pos, n->y(), n->z(), n);
         if (newn) checkAndInsert(newn, n);
       }
     }
@@ -1468,12 +1502,13 @@ void Router::expandNode(const Node* n1)
     getTargetGrid(gridpos, n, false, snapc);
     getCrossGrid(gridpos, n, false, snapc);
     orderGridPos();
+    auto cur = _nodes.cursor(true, n->x(), n->y(), n->z());
     for (auto &pos : gridpos) {
 #if DEBUG
       COUT << "\t\tgrid pos : " << pos << '\n';
 #endif
       if (pos > n->x()) {
-        newn = createNode(pos, n->y(), n->z(), n);
+        newn = createNodeOn(cur, pos, n->y(), n->z(), n);
         if (newn) checkAndInsert(newn, n);
       }
     }
@@ -1497,12 +1532,13 @@ void Router::expandNode(const Node* n1)
     getTargetGrid(gridpos, n, true, snapc);
     getCrossGrid(gridpos, n, true, snapc);
     orderGridPos();
+    auto cur = _nodes.cursor(false, n->x(), n->y(), n->z());
     for (auto &pos : gridpos) {
 #if DEBUG
       COUT << "\t\tgrid pos : " << pos << '\n';
 #endif
       if (pos < n->y()) {
-        newn = createNode(n->x(), pos, n->z(), n);
+        newn = createNodeOn(cur, n->x(), pos, n->z(), n);
         if (newn) checkAndInsert(newn, n);
       }
     }
@@ -1527,12 +1563,13 @@ void Router::expandNode(const Node* n1)
     getTargetGrid(gridpos, n, true, snapc);
     getCrossGrid(gridpos, n, true, snapc);
     orderGridPos();
+    auto cur = _nodes.cursor(false, n->x(), n->y(), n->z());
     for (auto &pos : gridpos) {
 #if DEBUG
       COUT << "\t\tgrid pos : " << pos << '\n';
 #endif
       if (pos > n->y()) {
-        newn = createNode(n->x(), pos, n->z(), n);
+        newn = createNodeOn(cur, n->x(), pos, n->z(), n);
         if (newn) checkAndInsert(newn, n);
       }
     }
@@ -1591,10 +1628,85 @@ void Router::invertRange(IntRangeSet& s, const bool vert)
   s.swap(sout);
 }
 
-void splitRects(Geom::Rects& rects, const PolySet& ps, const Geom::Rect& bbox, const int sx, const int sy)
+namespace {
+// Searches of one net, and the passes that reroute it, split the same obstacle sets again and again (96% of the calls
+// on ring_vco). The recent splits (a search makes about 20, over its layers) are kept per thread and reused when the input is the same, compared in full.
+template <typename K, typename V> class RecentCache {
+  private:
+    struct Entry { uint64_t h; K k; V v; };
+    std::vector<Entry> _e;
+    size_t _next{0};
+    static const size_t N = 96;
+  public:
+    const V* find(const uint64_t h, const K& k) const
+    {
+      for (const auto& e : _e) if (e.h == h && e.k == k) return &e.v;
+      return nullptr;
+    }
+    const V& put(const uint64_t h, K k, V v)
+    {
+      if (_e.size() < N) { _e.push_back(Entry{h, std::move(k), std::move(v)}); return _e.back().v; }
+      Entry& e = _e[_next];
+      _next = (_next + 1) % N;
+      e = Entry{h, std::move(k), std::move(v)};
+      return e.v;
+    }
+};
+inline uint64_t mixIn(uint64_t h, const int v)
 {
+  return (h ^ static_cast<uint32_t>(v)) * 1099511628211ULL;
+}
+}
+
+// get_max_rectangles of ps, from the recent cache when ps is one of the sets split lately
+static const PRects& maxRectangles(const PolySet& ps)
+{
+  std::vector<int> key;
+  key.reserve(static_cast<size_t>(ps.size()) * 3);
+  uint64_t h = 1469598103934665603ULL;
+  for (auto it = ps.begin(); it != ps.end(); ++it) {
+    key.push_back(it->first);
+    key.push_back(it->second.first);
+    key.push_back(it->second.second);
+    h = mixIn(mixIn(mixIn(h, it->first), it->second.first), it->second.second);
+  }
+  thread_local RecentCache<std::vector<int>, PRects> cache;
+  if (const PRects* hit = cache.find(h, key)) return *hit;
   PRects prects;
   get_max_rectangles(prects, ps);
+  return cache.put(h, std::move(key), std::move(prects));
+}
+
+// ps grown by sx and sy (none when both are 0) as polygons with holes, from a recent cache like maxRectangles'
+static const PPolyWHs& polygonsWithHoles(const PolySet& ps, const int sx, const int sy)
+{
+  std::vector<int> key;
+  key.reserve(static_cast<size_t>(ps.size()) * 3 + 2);
+  key.push_back(sx);
+  key.push_back(sy);
+  uint64_t h = mixIn(mixIn(1469598103934665603ULL, sx), sy);
+  for (auto it = ps.begin(); it != ps.end(); ++it) {
+    key.push_back(it->first);
+    key.push_back(it->second.first);
+    key.push_back(it->second.second);
+    h = mixIn(mixIn(mixIn(h, it->first), it->second.first), it->second.second);
+  }
+  thread_local RecentCache<std::vector<int>, PPolyWHs> cache;
+  if (const PPolyWHs* hit = cache.find(h, key)) return *hit;
+  PPolyWHs pwhs;
+  if (sx > 0 || sy > 0) {
+    PolySet bloated(ps);
+    bloated.bloat(sx, sx, sy, sy);
+    bloated.get(pwhs);
+  } else {
+    ps.get(pwhs);
+  }
+  return cache.put(h, std::move(key), std::move(pwhs));
+}
+
+void splitRects(Geom::Rects& rects, const PolySet& ps, const Geom::Rect& bbox, const int sx, const int sy)
+{
+  const PRects& prects = maxRectangles(ps);
   rects.reserve(prects.size() + rects.size());
   for (auto& r : prects) {
     Geom::Rect rect(bp::xl(r) - sx, bp::yl(r) - sy, bp::xh(r) + sx, bp::yh(r) + sy);
@@ -1611,8 +1723,7 @@ Geom::Rects splitRects(const Geom::Rects& tobs)
     auto r = obs.bloatby(-1);
     ps.insert(PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax()));
   }
-  PRects prects;
-  get_max_rectangles(prects, ps);
+  const PRects& prects = maxRectangles(ps);
   Geom::Rects rects;
   rects.reserve(prects.size());
   for (auto& r : prects) {
@@ -1685,8 +1796,7 @@ static void addRingCoords(Iter first, Iter last, const Geom::Rect& bbox, const i
 
 void coverHoles(PolySet& ps, const PolySet& src, const PolySet& tgt)
 {
-  PPolyWHs pwhs;
-  ps.get(pwhs);
+  const PPolyWHs& pwhs = polygonsWithHoles(ps, 0, 0);
   PRect bboxs, bboxt;
   bool valids = extents(bboxs, src);
   bool validh = extents(bboxt, tgt);
@@ -1769,10 +1879,7 @@ void Router::generateHananGrid()
     _ltree.emplace(it.first, Geom::RTree2D(it.second));
   }
   auto ringCoords = [&](const PolySet& ps, const int sx, const int sy) {
-    PolySet bloated(ps);
-    if (sx > 0 || sy > 0) bloated.bloat(sx, sx, sy, sy);
-    PPolyWHs pwhs;
-    bloated.get(pwhs);
+    const PPolyWHs& pwhs = polygonsWithHoles(ps, sx, sy);
     for (auto& pwh : pwhs) {
       addRingCoords(pwh.begin(), pwh.end(), _bbox, _precision, xcoords, ycoords);
       for (auto ith = pwh.begin_holes(); ith != pwh.end_holes(); ++ith) {
@@ -1983,6 +2090,13 @@ void Router::generateHananGrid()
       if (i == 0) _hanangridv[l.first] = tmpranges;
       else _hanangridh[l.first] = tmpranges;
     }
+  }
+  // the search's nodes are kept on this grid: every grid line in the box, as the lines above were chosen
+  {
+    std::vector<int> gx, gy;
+    for (const int x : xcoords) if (x >= _bbox.xmin() && x <= _bbox.xmax()) gx.push_back(x);
+    for (const int y : ycoords) if (y >= _bbox.ymin() && y <= _bbox.ymax()) gy.push_back(y);
+    _nodes.setGrid(std::move(gx), std::move(gy), _minLayer, _maxLayer);
   }
 }
 
@@ -2515,6 +2629,7 @@ Geom::LayerRects Router::findSol()
 {
   TIME_M();
   COUT_AT(LogLevel::NET) << "routing : " << _name << '\n';
+  _lastSolFound = false;                // not the last search's answer, whichever way this one ends
   _relaxSrcViaEscape = false;
   _relaxTgtViaEscape = false;
   static std::string debugplot{getenv("HANAN_DEBUG_WIRE") ? getenv("HANAN_DEBUG_WIRE") : ""};
@@ -2522,9 +2637,36 @@ Geom::LayerRects Router::findSol()
     COUT << "debug plot enabled for wire : " << debugplot << '\n';
   }
   Geom::LayerRects sol;
+  if (pastDeadline()) {                 // -deadline: no new search; the wire is left open
+    COUT_AT(LogLevel::NET) << "deadline reached; not routing " << _name << '\n';
+    return sol;
+  }
   if (!_sources.empty() && !_targets.empty()) {
     size_t minExpansions{1000000};
-    for (auto attempt : {0, 1}) {
+    // Pass 2, only when the passes before it ran out of expansions (rather than out of grid): the same search over a grid
+    // thinned to COARSE_PITCH percent of a pitch where it is denser, so the same budget reaches further.
+    static const char* const coarseEnv = getenv("HANAN_COARSE");   // another percentage, 0: no such pass
+    static const int coarse = coarseEnv ? std::atoi(coarseEnv) : COARSE_PITCH;
+    struct Restore { int& v; const int old; ~Restore() { v = old; } } restorePrune{_gridprune, _gridprune};
+    if (_fineGrid) _gridprune = 0;
+    // Pass 3, -fullgridretry: a thinned grid that offers no way does not prove that there is none, so what the passes
+    // before it ran out of grid for (not out of expansions) is searched on the full grid.
+    const bool lastFull = _fullGridRetry && _gridprune > 0;
+    bool budgetFail = false, gridFail = false;      // gridFail: pass 0 proved the thinned grid has no way
+    for (auto attempt : {0, 1, 2, 3}) {
+      if (attempt == 3) {
+        if (!lastFull || budgetFail) break;
+        _gridprune = 0;
+      } else if (gridFail) {
+        continue;
+      }
+      if (attempt == 2) {
+        if (!budgetFail || coarse <= _gridprune || (_trialSearch && !getenv("HANAN_TRIAL_COARSE"))) {
+          if (lastFull) continue;
+          break;
+        }
+        _gridprune = coarse;
+      }
       if (_targets.size() < _sources.size()) {
         std::swap(_sources,_targets);
         ++_tgen;
@@ -2538,7 +2680,7 @@ Geom::LayerRects Router::findSol()
           s->setTgt(_targets.count(s) > 0);
         }
       }
-      if (attempt == 1) {
+      if (attempt >= 1) {
         // retry in the reverse direction with fresh state : intermediate nodes
         // from attempt 0 carry costs measured from the old sources
         std::swap(_sourceshapes,_targetshapes);
@@ -2670,6 +2812,7 @@ Geom::LayerRects Router::findSol()
              << (connected ? " : a target is reachable\n" : " : still no target reachable\n");
       }
       if (!connected) {
+        failWhere("unreachable", attempt);
         ++_memoHits;
         COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass " << attempt
              << " : no target is reachable from any source"
@@ -2679,12 +2822,14 @@ Geom::LayerRects Router::findSol()
         _hanangridv.clear();
         _hanangridh.clear();
         _expansions = 0;
+        if (lastFull) { gridFail = true; budgetFail = false; continue; }
         break;
       }
       if (memoise && _failedSearches.count(key)) {
         ++_memoHits;
         COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass " << attempt
              << " : identical problem already failed\n";
+        budgetFail = _budgetSearches.count(key) > 0;
         clearPQ();
         _hanangridv.clear();
         _hanangridh.clear();
@@ -2694,6 +2839,7 @@ Geom::LayerRects Router::findSol()
         if (drained != _drainedSearches.end()) {
           minExpansions = std::min(minExpansions, drained->second);
           COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass 1 : pass 0 exhausted its region without reaching a target; the reverse pass cannot differ\n";
+          if (lastFull) { gridFail = true; budgetFail = false; continue; }
           break;
         }
         continue;
@@ -2704,6 +2850,10 @@ Geom::LayerRects Router::findSol()
         COUT_AT(LogLevel::NET) << "sol found with pattern! cost " << _sol->fcost() << " for " << _name << std::endl;
       }
       bool exhausted = false;   // queue ran dry (vs. the expansion budget)
+      static const char* const probeEnv = getenv("HANAN_PROBE");
+      static const bool probeOn = !probeEnv || std::string(probeEnv) != "0";
+      static const bool probeCheck = probeEnv && std::string(probeEnv) == "check";
+      bool boxedIn = false;     // the targets cannot be reached: the reverse pass will say so at once
       while (!patterned) {
         Node* t = popPQ();
         if (!t) { exhausted = true; break; }
@@ -2726,9 +2876,19 @@ Geom::LayerRects Router::findSol()
         ++_expansions;
         ++_moduleExpansions;
         if (_expansions >= _maxExpansions) break;
+        if (probeOn && attempt == 0 && _expansions == PROBE_AFTER && targetsBoxedIn()) {
+          boxedIn = true;
+          COUT_AT(LogLevel::NET) << "targets boxed in for " << _name << " : pass 0 stopped after " << _expansions << " expansions\n";
+          if (!probeCheck) break;
+        }
+        if ((_expansions & 1023) == 0 && pastDeadline()) break;
       }
+      if (probeCheck && boxedIn) COUT << "PROBECHECK " << (_sol ? "WRONG" : "ok") << " saved=" << _expansions - PROBE_AFTER << ' ' << _name << '\n';
       if (!_sol) {
+        failWhere(boxedIn ? "boxed" : exhausted ? "exhausted" : (_expansions >= _maxExpansions ? "budget" : "deadline"), attempt);
         if (memoise) _failedSearches.insert(key);
+        budgetFail = !boxedIn && _expansions >= _maxExpansions;
+        if (budgetFail && memoise) _budgetSearches.insert(key);
         COUT_AT(LogLevel::NET) << "search failed in pass " << attempt << " for " << _name << " after " << _expansions << " expansions!\n";
         if (verboseAt(LogLevel::TRACE))
         for (unsigned i = 0; i < layerExpansions.size(); ++i) {
@@ -2747,10 +2907,13 @@ Geom::LayerRects Router::findSol()
       _hanangridv.clear();
       _hanangridh.clear();
       _expansions = 0;
+      if (attempt == 3) COUT_AT(LogLevel::NET) << "full grid pass " << (_sol ? "found a path" : "failed") << " for " << _name << '\n';
+      if (attempt == 2) COUT_AT(LogLevel::NET) << "coarse grid pass " << (_sol ? "found a path" : "failed") << " for " << _name << '\n';
       if (_sol) break;
       // undirected grid: a drained forward pass proves the reverse pass futile
       if (sourceBoxedIn) {
         COUT_AT(LogLevel::NET) << "search skipped for " << _name << " in pass 1 : pass 0 exhausted its region without reaching a target; the reverse pass cannot differ\n";
+        if (lastFull) { gridFail = true; budgetFail = false; continue; }
         break;
       }
     }
@@ -2813,6 +2976,7 @@ Geom::LayerRects Router::findSol()
         ++_expansions;
         ++_moduleExpansions;
         if (_expansions >= _maxExpansions) break;
+        if ((_expansions & 1023) == 0 && pastDeadline()) break;
       }
       if (!_sol) {
         COUT_AT(LogLevel::NET) << "pin width also failed for " << _name << " after " << _expansions << " expansions!\n";
@@ -2871,6 +3035,7 @@ Geom::LayerRects Router::findSol()
           ++_expansions;
           ++_moduleExpansions;
           if (_expansions >= _maxExpansions) break;
+        if ((_expansions & 1023) == 0 && pastDeadline()) break;
         }
         if (!_sol) {
           COUT_AT(LogLevel::NET) << "via escape relax stage failed for " << _name << " after " << _expansions << " expansions!\n";
@@ -3241,6 +3406,7 @@ unsigned long long Router::searchKey(const int pass) const
   // _tobstacles or in the entry-point set below. Keying on it would make every
   // attempt look like a fresh problem and the memo would never hit.
   mix(static_cast<long long>(_maxExpansions));
+  if (_gridprune > 0) mix(_gridprune);
   mix((_usepinwidth ? 1 : 0) | (_cornerEscape ? 2 : 0) | (_relaxViaEscape ? 4 : 0)
       | (_relaxSrcViaEscape ? 8 : 0) | (_relaxTgtViaEscape ? 16 : 0)
       | (_rsmtcorridor ? 32 : 0)
@@ -3413,6 +3579,203 @@ bool Router::escapesConnected() const
   return false;
 }
 
+bool Router::targetsBoxedIn() const
+{
+  // a segment by its place in the grid: layer and direction, line, range
+  typedef std::tuple<int, int, int> SegId;
+  std::set<SegId> seen;
+  std::vector<SegId> stack;
+  std::map<std::tuple<int, int, int>, bool> via;    // (x, y, lower layer) -> legal from either side
+  int checks{0};
+  auto lines = [&](const int z, const bool vert) -> const HananLines& { return vert ? _hanangridv[z] : _hanangridh[z]; };
+  auto onGrid = [&](const int z) {
+    return z >= _minLayer && z <= _maxLayer && z < static_cast<int>(_hanangridv.size()) && z < static_cast<int>(_hanangridh.size());
+  };
+  auto push = [&](const int z, const bool vert, const HananLines::const_iterator& it, const int pos) {
+    for (size_t i = 0; i < it->second.size(); ++i) {
+      if (pos < it->second[i].first || pos > it->second[i].second) continue;
+      const SegId id(z * 2 + (vert ? 1 : 0), static_cast<int>(it - lines(z, vert).begin()), static_cast<int>(i));
+      if (seen.insert(id).second) stack.push_back(id);
+    }
+  };
+  auto legal = [&](const int x, const int y, const int lower) {
+    const auto key = std::make_tuple(x, y, lower);
+    auto it = via.find(key);
+    if (it != via.end()) return it->second;
+    ++checks;
+    bool ok{false};
+    for (const bool up : {true, false}) {
+      const Node probe(x, y, up ? lower : lower + 1);
+      const Via* v = isViaValid(&probe, up);
+      ok = (v != nullptr);
+      delete v;
+      if (ok) break;
+    }
+    return via.emplace(key, ok).first->second;
+  };
+  // every node of the other side is a way in: the sources' own segments, one layer around them included
+  std::set<SegId> goal;
+  auto touch = [&](const Node* n, const int z) {
+    if (!onGrid(z)) return;
+    for (const bool vert : {true, false}) {
+      auto it = lines(z, vert).find(vert ? n->x() : n->y());
+      if (it != lines(z, vert).end()) push(z, vert, it, vert ? n->y() : n->x());
+    }
+  };
+  for (const auto* s : _sources)
+    for (int dz = -1; dz <= 1; ++dz) touch(s, s->z() + dz);
+  goal.swap(seen);
+  stack.clear();
+  for (const auto* t : _targets)
+    for (int dz = -1; dz <= 1; ++dz) touch(t, t->z() + dz);
+  if (goal.empty() || seen.empty()) return false;      // a side off the grid: not for this walk to say
+  for (const auto& id : seen) if (goal.count(id)) return false;
+  while (!stack.empty()) {
+    const SegId id = stack.back();
+    stack.pop_back();
+    if (goal.count(id)) return false;
+    const int z = std::get<0>(id) / 2;
+    const bool vert = std::get<0>(id) % 2;
+    const auto& line = *(lines(z, vert).begin() + std::get<1>(id));
+    const IntPair r = line.second[std::get<2>(id)];
+    for (int dz = -1; dz <= 1; ++dz) {
+      if (!onGrid(z + dz)) continue;
+      const auto& cross = lines(z + dz, !vert);
+      for (auto it = cross.lower_bound(r.first); it != cross.end() && it->first <= r.second; ++it) {
+        const int x = vert ? line.first : it->first, y = vert ? it->first : line.first;
+        if (dz && !legal(x, y, std::min(z, z + dz))) continue;
+        push(z + dz, !vert, it, line.first);
+        if (checks > PROBE_VIAS) return false;
+      }
+      if (dz == 0) continue;
+      // the same line one layer away: a via anywhere along the overlap, taken as legal
+      const auto& same = lines(z + dz, vert);
+      auto it = same.find(line.first);
+      if (it == same.end()) continue;
+      for (size_t i = 0; i < it->second.size(); ++i) {
+        if (it->second[i].first > r.second || it->second[i].second < r.first) continue;
+        const SegId o((z + dz) * 2 + (vert ? 1 : 0), static_cast<int>(it - same.begin()), static_cast<int>(i));
+        if (seen.insert(o).second) stack.push_back(o);
+      }
+    }
+  }
+  return true;
+}
+
+// Where a failed search stopped, for deciding what could fix it. Distances are Manhattan, in database units:
+//   D            the closest source to the closest target
+//   astar_reach  how far the nodes the search expanded got from the nearest source (-1 when it did not search)
+//   astar_near   how close they came to the nearest target
+// and the same on the grid alone, ignoring cost, budget and via checks: walking the free grid segments from the
+// sources (s_*) and, separately, from the targets (t_*): how many segments each side reaches, how far it gets from
+// its own pins, how close it comes to the other side's, and whether the two walks meet.
+void Router::failWhere(const char* why, const int attempt) const
+{
+  static const bool on = std::getenv("HANAN_FAILWHERE") != nullptr;
+  if (!on) return;
+  auto distTo = [](const NodeSet& set, const long long x, const long long y) {
+    long long d = LLONG_MAX;
+    for (const auto* m : set) d = std::min(d, std::llabs(m->x() - x) + std::llabs(m->y() - y));
+    return d;
+  };
+  long long D = LLONG_MAX;
+  for (const auto* a : _sources) D = std::min(D, distTo(_targets, a->x(), a->y()));
+  long long areach = -1, anear = -1;
+  _nodes.forEach([&](Node* n) {
+    if (!n->closed() || n->parent() == nullptr) return;   // expanded nodes only, starts aside
+    areach = std::max(areach, distTo(_sources, n->x(), n->y()));
+    const long long t = distTo(_targets, n->x(), n->y());
+    anear = (anear < 0) ? t : std::min(anear, t);
+  });
+  struct Seg { int line, lo, hi, z; bool vert; };
+  std::vector<Seg> segs;
+  std::map<std::tuple<int, int, int>, std::pair<int, int>> byLine;
+  for (const bool vert : {true, false}) {
+    const auto& grids = vert ? _hanangridv : _hanangridh;
+    for (int z = 0; z < static_cast<int>(grids.size()); ++z)
+      for (const auto& line : grids[z]) {
+        const int first = static_cast<int>(segs.size());
+        for (const auto& r : line.second) segs.push_back(Seg{line.first, r.first, r.second, z, vert});
+        if (static_cast<int>(segs.size()) > first)
+          byLine.emplace(std::make_tuple(z, vert ? 1 : 0, line.first), std::make_pair(first, static_cast<int>(segs.size())));
+      }
+  }
+  auto segAt = [&](const int z, const bool vert, const int line, const int pos) -> int {
+    auto it = byLine.find(std::make_tuple(z, vert ? 1 : 0, line));
+    if (it == byLine.end()) return -1;
+    for (int i = it->second.first; i < it->second.second; ++i)
+      if (pos >= segs[i].lo && pos <= segs[i].hi) return i;
+    return -1;
+  };
+  // nearest and farthest points of a segment from a set of pins
+  auto segNear = [&](const Seg& g, const NodeSet& set) {
+    long long d = LLONG_MAX;
+    for (const auto* m : set) {
+      const long long a = g.vert ? m->x() : m->y(), b = g.vert ? m->y() : m->x();
+      const long long off = (b < g.lo) ? g.lo - b : (b > g.hi ? b - g.hi : 0);
+      d = std::min(d, std::llabs(a - g.line) + off);
+    }
+    return d;
+  };
+  auto segFar = [&](const Seg& g, const NodeSet& set) {
+    long long d = LLONG_MAX;   // the farther end, measured to the pin nearest it
+    for (const int e : {g.lo, g.hi}) {
+      long long de = LLONG_MAX;
+      for (const auto* m : set) {
+        const long long a = g.vert ? m->x() : m->y(), b = g.vert ? m->y() : m->x();
+        de = std::min(de, std::llabs(a - g.line) + std::llabs(b - e));
+      }
+      d = (d == LLONG_MAX) ? de : std::max(d, de);
+    }
+    return d;
+  };
+  // walk from one side's pins; returns segments reached, farthest reach from own pins, nearest to the other side
+  std::vector<char> mark[2];
+  auto walk = [&](const NodeSet& from, const NodeSet& to, std::vector<char>& seen,
+                  long long& nseg, long long& reach, long long& near) {
+    seen.assign(segs.size(), 0);
+    std::vector<int> stack;
+    for (const auto* p : from) {
+      for (const int i : {segAt(p->z(), true, p->x(), p->y()), segAt(p->z(), false, p->y(), p->x())})
+        if (i >= 0 && !seen[i]) { seen[i] = 1; stack.push_back(i); }
+    }
+    nseg = 0; reach = 0; near = LLONG_MAX;
+    long long visits = 0;
+    while (!stack.empty() && ++visits < 2000000) {
+      const Seg g = segs[stack.back()];
+      stack.pop_back();
+      ++nseg;
+      reach = std::max(reach, segFar(g, from));
+      near = std::min(near, segNear(g, to));
+      for (int dz = -1; dz <= 1; ++dz) {
+        const int z = g.z + dz;
+        if (z < _minLayer || z > _maxLayer) continue;
+        const auto& cross = g.vert ? _hanangridh[z] : _hanangridv[z];
+        for (auto it = cross.lower_bound(g.lo); it != cross.end() && it->first <= g.hi; ++it) {
+          const int i = segAt(z, !g.vert, it->first, g.line);
+          if (i >= 0 && !seen[i]) { seen[i] = 1; stack.push_back(i); }
+        }
+        if (dz == 0) continue;
+        auto it = byLine.find(std::make_tuple(z, g.vert ? 1 : 0, g.line));
+        if (it == byLine.end()) continue;
+        for (int i = it->second.first; i < it->second.second; ++i)
+          if (segs[i].lo <= g.hi && segs[i].hi >= g.lo && !seen[i]) { seen[i] = 1; stack.push_back(i); }
+      }
+    }
+    if (near == LLONG_MAX) near = -1;
+  };
+  long long sn, sr, snear, tn, tr, tnear;
+  walk(_sources, _targets, mark[0], sn, sr, snear);
+  walk(_targets, _sources, mark[1], tn, tr, tnear);
+  bool meet = false;
+  for (size_t i = 0; i < segs.size() && !meet; ++i) meet = mark[0][i] && mark[1][i];
+  COUT << "FAILWHERE net=" << _name << " pass=" << attempt << " why=" << why << " D=" << D
+       << " astar_reach=" << areach << " astar_near=" << anear << " expansions=" << _expansions
+       << " s_segs=" << sn << " s_reach=" << sr << " s_near=" << snear
+       << " t_segs=" << tn << " t_reach=" << tr << " t_near=" << tnear
+       << " segs=" << segs.size() << " meet=" << (meet ? 1 : 0) << '\n';
+}
+
 bool Router::pruneDeadEscapes()
 {
   if (!_pruneEscapes) return false;
@@ -3582,7 +3945,7 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
           via = new Via(*v, Geom::Point(n->x(), n->y()));
           auto it = _ltree.find(aboveLayer);
           if (it != _ltree.end()) {
-            Geom::Rects nbrs;
+            Geom::Rects& nbrs = _viaNbrs; nbrs.clear();
             it->second.search(nbrs, via->bbox().bloatby(_lf.spacex(aboveLayer), _lf.spacey(aboveLayer)));
             for (auto& o : nbrs) {
               for (auto& c : via->cutRects()) {
@@ -3621,7 +3984,7 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
               it = _ltree.find(l);
               if (it != _ltree.end()) {
                 Geom::Rect p = (lower ? via->lpad() : via->upad());
-                Geom::Rects nbrs;
+                Geom::Rects& nbrs = _viaNbrs; nbrs.clear();
                 it->second.search(nbrs, p.bloatby(spacex(l), spacey(l)));
                 //p.expand(-std::min(widthy(l), p.width())/2, -std::min(widthx(l), p.height())/2);
                 for (auto o : nbrs) {
@@ -3658,7 +4021,7 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
           via = new Via(*v, Geom::Point(n->x(), n->y()));
           auto it = _ltree.find(belowLayer);
           if (it != _ltree.end()) {
-            Geom::Rects nbrs;
+            Geom::Rects& nbrs = _viaNbrs; nbrs.clear();
             it->second.search(nbrs, via->bbox().bloatby(_lf.spacex(belowLayer), _lf.spacey(belowLayer)));
             for (auto& o : nbrs) {
               for (auto& c : via->cutRects()) {
@@ -3697,7 +4060,7 @@ const Via* Router::isViaValid(const Node* n, const bool up) const
               it = _ltree.find(l);
               if (it != _ltree.end()) {
                 Geom::Rect p = (lower ? via->lpad() : via->upad());
-                Geom::Rects nbrs;
+                Geom::Rects& nbrs = _viaNbrs; nbrs.clear();
                 it->second.search(nbrs, p.bloatby(spacex(l), spacey(l)));
                 for (auto o : nbrs) {
                   //COUT << "via down pad check: obs_raw=" << o.str() << " pad=" << p.str() << " layer=" << LAYER_NAMES[l] << '\n';

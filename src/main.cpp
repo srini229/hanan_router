@@ -17,12 +17,13 @@ int main(int argc, char* argv[])
       << "\t-ripup <N> (up to N rounds of rip-up and re-route on the nets an attempt leaves open: each is routed as if\n"
       << "\t    the other nets' wires were not there, the nets it crosses are ripped up and routed again around it; default 0, off)\n"
       << "\t-maxexp <N> (A* node-expansion budget per search stage; default 100000)\n"
+      << "\t-deadline <s> (wall-clock seconds for the run: past it searches stop and the nets left open are reported; default none)\n"
       << "\t-escapepitch <N> (thin pin-escape points to one per N wire pitches; 0 keeps them all; default 1)\n"
       << "\t-reorderbudget <N> (cap a block's reorder passes so base-route expansions x passes stays under N; 0 uncapped; default 15000000)\n"
       << "\t-keepblockedescapes (seed every pin-escape point, including ones no wire can start from; default is to drop them)\n"
       << "\t-viaalign (pick the via rotation whose pads run along the wires they join, instead of the first legal one)\n"
       << "\t-satfirst (route the nets whose pins the pre-route escape check could not clear before the rest)\n"
-      << "\t-gridprune <percent of pitch: collapse grid coordinates closer than this>\n\t-abutescape (a shape already touching a pin does not block that pin's escape via on spacing; only a real overlap does)\n"
+      << "\t-gridprune <percent of the smallest pitch: where grid lines are denser than this, keep one per that distance; default 50, 0 keeps them all; a symmetric pair's nets always keep them all>\n\t-fullgridretry (a wire that finds no way on the thinned grid is searched once more on the full one; slower)\n\t-abutescape (a shape already touching a pin does not block that pin's escape via on spacing; only a real overlap does)\n"
       << "\t-hopeless <N> (retire a net the escape check flagged once it has routed nothing in N whole attempts; 0 never; default 3)\n"
       << "\t-seedpolys <N> (for a pin split into more than N polygons, seed only the N nearest the other end; 0 seeds all; default 0)\n"
       << "\t-seedpolysalways (keep that limit on every attempt; default restores the rest for a net still open by attempt 3)\n"
@@ -179,6 +180,7 @@ int main(int argc, char* argv[])
     try { hrdb.setGridPrune(std::stoi(gp)); }
     catch (const std::exception&) { CERR << "ignoring bad -gridprune " << gp << '\n'; }
   }
+  if (checkArg(argc, argv, "-fullgridretry")) hrdb.setFullGridRetry(true);
   const std::string ha = parseArgs(argc, argv, "-hopeless");
   if (!ha.empty()) {
     try { hrdb.setHopelessAfter(std::stoi(ha)); }
@@ -212,6 +214,11 @@ int main(int argc, char* argv[])
       CERR << "invalid -threads value '" << tp << "', using default 1" << std::endl;
     }
   }
+  const std::string dl = parseArgs(argc, argv, "-deadline");
+  if (!dl.empty()) {
+    try { hrdb.setDeadlineIn(std::stod(dl)); }
+    catch (const std::exception&) { CERR << "invalid -deadline value '" << dl << "', ignored" << std::endl; }
+  }
   const bool relaxViaOpt = checkArg(argc, argv, "-relaxvia");
   COUT << "Effective settings :"
        << " -d " << (layerJSONFile.empty() ? "<none>" : layerJSONFile)
@@ -224,6 +231,7 @@ int main(int argc, char* argv[])
        << " -reorder " << hrdb.reorderPasses()
        << (hrdb.ripupRounds() ? " -ripup " + std::to_string(hrdb.ripupRounds()) : "")
        << " -maxexp " << hrdb.maxExpansions()
+       << (dl.empty() ? "" : " -deadline " + dl)
        << " -escapepitch " << hrdb.escapePitchMul()
        << " -reorderbudget " << hrdb.reorderBudget()
        << (hrdb.pruneEscapes() ? "" : " -keepblockedescapes")
@@ -240,7 +248,8 @@ int main(int argc, char* argv[])
        << (viacost.empty() ? "" : " -viacost " + viacost)
        << (hrdb.seedCorridor() ? "" : " -noseed")
        << (hrdb.satFirst() ? " -satfirst" : "")
-       << (hrdb.gridPrune() ? " -gridprune " + std::to_string(hrdb.gridPrune()) : "")
+       << " -gridprune " << hrdb.gridPrune()
+       << (hrdb.fullGridRetry() ? " -fullgridretry" : "")
        << (hrdb.abutEscape() ? " -abutescape" : "")
        << (hrdb.hopelessAfter() ? " -hopeless " : "") << (hrdb.hopelessAfter() ? std::to_string(hrdb.hopelessAfter()) : "")
        << " -seedpolys " << hrdb.maxSeedPolys()
@@ -266,8 +275,20 @@ int main(int argc, char* argv[])
     Placement::Netlist netlist(plfile, leffile, linfo, uu, ndrfile, interlefdir);
     const auto tRead = std::chrono::steady_clock::now();
     netlist.route(hrdb, outdir);
+    // -deadline: a later stage re-routes the open hierarchies and its routes replace
+    // the ones before, so one is started only if `times` routes as long as the first
+    // still fit -- a stage cut short would leave more nets open than it found
+    const long long firstNs = Router::Router::nowNs() - std::chrono::duration_cast<std::chrono::nanoseconds>(
+        tRead.time_since_epoch()).count();
+    auto fits = [&](const int times) {
+      if (hrdb.deadlineNs() <= 0) return true;
+      const bool ok = Router::Router::nowNs() + times * firstNs + firstNs / 5 <= hrdb.deadlineNs();
+      if (!ok) COUT << "no time before the deadline for another routing stage; the routes so far stand\n";
+      return ok;
+    };
     int open = netlist.totalUnrouted();
-    if (const int sym = netlist.symUnrouted()) {
+    const int sym = netlist.symUnrouted();
+    if (sym && fits(2)) {
       COUT_AT(LogLevel::NET) << "hierarchies with symmetric pairs left " << sym
            << " net(s) open; re-routing them with the symmetry guide on planar distance only\n";
       const bool hard = hrdb.hardSymmetry();
@@ -283,7 +304,7 @@ int main(int argc, char* argv[])
       }
       open = netlist.totalUnrouted();
     }
-    if (open > 0) {
+    if (open > 0 && fits(1)) {
       COUT_AT(LogLevel::NET) << "centre-track pin escape left " << open
            << " net(s) open; re-routing with corner pin-escape points\n";
       hrdb.setCornerEscape(true);
@@ -298,7 +319,7 @@ int main(int argc, char* argv[])
       netlist.reroute(hrdb, outdir);    // only the hierarchies that are still open
       open = netlist.totalUnrouted();
     }
-    if (open > 0 && !hrdb.padHaloLines() && !checkArg(argc, argv, "-nohalofallback")) {
+    if (open > 0 && !hrdb.padHaloLines() && !checkArg(argc, argv, "-nohalofallback") && fits(2)) {
       COUT_AT(LogLevel::NET) << "corner pin escape left " << open << " net(s) open; re-routing with via-pad halo grid lines\n";
       const int before = open;
       const bool corner = hrdb.cornerEscape();

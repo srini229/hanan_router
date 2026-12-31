@@ -586,11 +586,12 @@ run_case sat_clash "" -v 1 \
 #     lines) was needed for it -- a fixture the search no longer solves otherwise
 #     keeps passing on whatever those stages happen to do. The ROUTE_SUMMARY
 #     unrouted count (0) and NETROUTED (every net has a via) confirm the whole
-#     module routed.
+#     module routed. With -rsmt, as Arjita runs the router: without it, no order
+#     tried closes the block on the thinned grid (full_grid_retry below).
 LOGMUST="promoting blocked nets up the routing order|reorder pass [0-9]*/[0-9]* : 0 unrouted"
 LOGNOT="re-routing with corner pin-escape points|re-routing with via-pad halo grid lines"
 NETROUTED="N0|N1|N2|N3|N4"
-run_case reorder "REORDER_CONC_0.def" -v 1 \
+run_case reorder "REORDER_CONC_0.def" -v 1 -rsmt \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json
 
@@ -598,10 +599,27 @@ run_case reorder "REORDER_CONC_0.def" -v 1 \
 #     off, so the one net the default HPWL order strands stays open. Exercises the
 #     -reorder argument (Router::setReorderPasses) and, being case 20 with only that
 #     switch changed, confirms the search is what routes it: LOGMUST asserts the
-#     ROUTE_SUMMARY still reports one unrouted net.
+#     ROUTE_SUMMARY still reports one unrouted net. -nohalofallback: the via-pad halo
+#     lines would close it at the very end (case 20's LOGNOT holds that it needs none).
 LOGMUST="ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=1"
 ALLOW_UNROUTED=1
-run_case reorder_disabled "" \
+run_case reorder_disabled "" -rsmt \
+  -d $IN/layers.json -p $IN/reorder.netlist.json \
+  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -nohalofallback
+
+# full_grid_retry: without -rsmt and without the ordering search, the thinned grid (-gridprune, 50 by default) leaves
+#     nets of this block open; -fullgridretry searches the full grid once more where the thinned one has no way, and
+#     closes them. The first case holds that the retry is off unless asked for.
+LOGMUST="Effective settings .* -gridprune 50 |ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=[1-9]"
+LOGNOT="full grid pass|-fullgridretry"
+ALLOW_UNROUTED=1
+run_case full_grid_retry_off "" -v 1 \
+  -d $IN/layers.json -p $IN/reorder.netlist.json \
+  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0
+LOGMUST="full grid pass found a path|ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=0|Effective settings .* -gridprune 50 -fullgridretry"
+LOGNOT="re-routing with corner pin-escape points|re-routing with via-pad halo grid lines"
+NETROUTED="N0|N1|N2|N3|N4"
+run_case full_grid_retry "REORDER_CONC_0.def" -v 1 -fullgridretry \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
   -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0
 
@@ -617,12 +635,13 @@ run_case softwires "REORDER_CONC_0.def" \
 #     pin obstacles, which reorder_disabled above ends on, closes one of them). Each is closed by routing it as if
 #     the other nets' wires were not there, ripping up the nets it then crosses and routing those again around it:
 #     no retry, no net-ordering pass and no later stage, which LOGNOT holds. LOGMUST holds the rip-up's own report.
+#     On the full grid (-gridprune 0): on the thinned one the first route leaves only one net open.
 LOGMUST="RIPUP module=REORDER_CONC_0 : closed 2 of 2 open net|ROUTE_SUMMARY module=REORDER_CONC_0 nets=5 unrouted=0|Effective settings .* -ripup 4"
 LOGNOT="promoting blocked nets up the routing order|re-routing with corner pin-escape points|re-routing with via-pad halo grid lines|retrying with adjacent-layer pin obstacles"
 NETROUTED="N0|N1|N2|N3|N4"
 run_case ripup "REORDER_CONC_0.def" -v 1 \
   -d $IN/layers.json -p $IN/reorder.netlist.json \
-  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -ripup 4
+  -l $IN/m1adj_escape.lef -ndr $IN/reorder_ndr.json -reorder 0 -ripup 4 -gridprune 0
 
 # 22-25. argument-handling / error paths (cover main.cpp CLI parsing and the
 #     std::cerr diagnostics). Each asserts the expected message on stderr/err.log.
@@ -1216,6 +1235,13 @@ ALLOW_UNROUTED=1
 run_case halo_fallback_off "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/halofallback.netlist.json \
   -l $IN/halofallback.lef -ndr $IN/halofallback_ndr.json -uu 1000 -reorder 30 -nohalofallback -viacost 0
 
+# 55c1. deadline: the same latch with a run deadline already past: no search starts, no later routing stage
+#       either, and the run ends at once with its nets reported open (Plan 3: bounded time).
+LOGMUST="no time before the deadline for another routing stage"
+ALLOW_UNROUTED=1
+run_case deadline "STRONG_ARM_LATCH_0.def" -d $IN/layers_sky130_bench.json -p $IN/halofallback.netlist.json \
+  -l $IN/halofallback.lef -ndr $IN/halofallback_ndr.json -uu 1000 -reorder 30 -viacost 0 -deadline 0.000001
+
 # 55c2. ongrid_crossover: strong_arm_latch placed by the exact CP-SAT placer; OUTP crosses its axis, so it is drawn
 #       from OUTN's mirror with a crossover. A clipped mirror piece 305 nm wide was a target whose centre access
 #       point sat 2.5 nm off the 5 nm grid -- a 200 nm via2 drawn at x 3762..3962, widened to 205 by the KLayout
@@ -1294,6 +1320,43 @@ LOGMUST="crossover mirror : OUTN from OUTP|pair=OUTP,OUTN .*mirrored=0\.[89].* c
 run_case symmetry_crossover "STRONG_ARM_LATCH_0.def" -v 1 -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
   -l $IN/sym_latch/combined.lef -ndr $IN/sym_latch/route_ndr.json -uu 1000 -reorder 30
 
+# symmetric_full_grid: the nets of a symmetric pair are searched on the full grid, the others on the thinned one (the
+#       two cases above end with OUTN open otherwise), and so is such a net's wire replayed with the NDR file. With
+#       -escapepitch 0 such a wire still leaves its pins at one point per wire pitch, another net's wire at every point.
+SGWIRE="OUTN__X_MNL1/D_port_0__X_MNL2/G_port_0"
+SGDIR="$OUTROOT/symmetric_full_grid"; mkdir -p "$SGDIR"
+( cd "$SGDIR" && HANAN_DEBUG_WIRE="$SGWIRE" "$ROUTER" -v 2 -d $IN/layers_sky130_bench.json -p $IN/sym_latch/placement.json \
+    -l $IN/sym_latch/combined.lef -ndr $IN/sym_latch/route_ndr.json -uu 1000 -reorder 30 -o ./ >/dev/null 2>stderr.log )
+sgthinned() { awk '/^routing : /{split($3, a, "__"); net = a[1]} /^grid prune : axis/{seen[net] = 1} END{for (n in seen) print n}' "$1"; }
+sgerrs=""
+sgthinned "$SGDIR/route.log" | grep -q "^\(OUTN\|OUTP\)$" && sgerrs="$sgerrs symmetric-net-thinned;"
+sgthinned "$SGDIR/route.log" | grep -q "^VDD$" || sgerrs="$sgerrs other-net-not-thinned;"
+SGDUMP=$(ls "$SGDIR"/ATTEMPT_*OUTN*.lef 2>/dev/null | head -1)
+if [ -n "$SGDUMP" ]; then
+  mkdir -p "$SGDIR/replay" "$SGDIR/replay_no_ndr"
+  ( cd "$SGDIR/replay" && "$ROUTER" -v 2 -d ../$IN/layers_sky130_bench.json -replay "../$(basename "$SGDUMP")" \
+      -ndr ../$IN/sym_latch/route_ndr.json -uu 1000 -o ./ >/dev/null 2>stderr.log )
+  ( cd "$SGDIR/replay_no_ndr" && "$ROUTER" -v 2 -d ../$IN/layers_sky130_bench.json -replay "../$(basename "$SGDUMP")" \
+      -uu 1000 -o ./ >/dev/null 2>stderr.log )
+  grep -q "REPLAY RESULT" "$SGDIR/replay/route.log" || sgerrs="$sgerrs no-replay;"
+  grep -q "^grid prune : axis" "$SGDIR/replay/route.log" && sgerrs="$sgerrs replayed-symmetric-wire-thinned;"
+  grep -q "^grid prune : axis" "$SGDIR/replay_no_ndr/route.log" || sgerrs="$sgerrs replay-without-ndr-not-thinned;"
+  sgescapes() { mkdir -p "$SGDIR/$1"; ( cd "$SGDIR/$1" && shift && "$ROUTER" -v 2 -d ../$IN/layers_sky130_bench.json \
+      -replay "../$(basename "$SGDUMP")" -uu 1000 -o ./ "$@" >/dev/null 2>stderr.log; grep -m1 "^num src" route.log ); }
+  SGONE=$(sgescapes escapes_one -ndr ../$IN/sym_latch/route_ndr.json)
+  SGALL=$(sgescapes escapes_all -ndr ../$IN/sym_latch/route_ndr.json -escapepitch 0)
+  SGOTHER=$(sgescapes escapes_other -escapepitch 0)
+  [ -n "$SGONE" ] && [ "$SGONE" = "$SGALL" ] || sgerrs="$sgerrs symmetric-wire-escapes-not-thinned;"
+  [ -n "$SGOTHER" ] && [ "$SGOTHER" != "$SGALL" ] || sgerrs="$sgerrs other-wire-escapes-thinned;"
+else
+  sgerrs="$sgerrs no-attempt-dump;"
+fi
+if [ -z "$sgerrs" ]; then
+  echo "PASS symmetric_full_grid"; PASS=$((PASS+1))
+else
+  echo "FAIL symmetric_full_grid :$sgerrs"; FAIL=$((FAIL+1)); ERRS="${ERRS}symmetric_full_grid:$sgerrs\n"
+fi
+
 # 55d6. symmetry_crossover_cut: MAGICAL's comparator on its default layers (met5 top, one direction per layer).
 #       CROSSP and CROSSN cross the axis; a mirrored CROSSN cut once stayed on CROSSP's met1 after the metal around
 #       it was clipped away, a short no same-layer check sees. check_shorts.py must find nothing.
@@ -1310,6 +1373,27 @@ shorts_clean symmetry_crossover_cut_shorts symmetry_crossover_cut magical/comp/c
 LOGMUST="left open clear of the mirrored obstacles|ROUTE_SUMMARY module=TOP_CONC_0 nets=3 unrouted=0"
 run_case symmetry_mirror_fallback "" -v 1 -d $IN/sym_mirror/layers.json -p $IN/sym_mirror/netlist.json \
   -l $IN/sym_mirror/cell.lef -ndr $IN/sym_mirror/ndr.json -uu 1000 -rsmt
+
+# 55d8. symmetry_order_promotion: a strongarm comparator (a public SKY130 schematic, placed by Arjita) with five
+#       pairs and two self-symmetric nets. The pairs go first and close the way to the self-symmetric clk's pins;
+#       promoted, clk was put back behind them each time and stayed open through every pass and stage. The
+#       reorder loop now gives the grouping up for it, and clk still routes as a half and its mirror.
+LOGMUST="promoting them ahead of it|ROUTE_SUMMARY module=TOP_CONC_0 nets=14 unrouted=0|self=clk axis=V:8890 .* mirrored=1 exact"
+run_case symmetry_order_promotion "" -v 1 -d $IN/sym_order/layers.json -p $IN/sym_order/netlist.json \
+  -l $IN/sym_order/cell.lef -ndr $IN/sym_order/ndr.json -uu 1000 -rsmt -ripup 4 -escapepitch 0
+
+# 55d9. ripup_wires: a mirror bank (a public SKY130 schematic, placed by Arjita). VCN's way crosses one connection of the
+#       ten-pin VBN2: the rip-up takes that one out and leaves the other eight, and -v 1 tells how many stayed. On
+#       whole nets (HANAN_RIP_WHOLE=1) it routes as well, with no such line.
+LOGMUST="net=VBN2 : 8 connection.s. left in place|RIPUP module=TOP_CONC_0 : closed 1 of 1 open net|ROUTE_SUMMARY module=TOP_CONC_0 nets=30 unrouted=0"
+LOGNOT="promoting blocked nets up the routing order"
+RIPW="-d $IN/sym_order/layers.json -p $IN/ripup_wires/netlist.json -l $IN/ripup_wires/cell.lef -ndr $IN/ripup_wires/ndr.json -uu 1000 -rsmt -ripup 4 -escapepitch 0"
+run_case ripup_wires "" -v 1 $RIPW
+LOGMUST="RIPUP module=TOP_CONC_0 : closed 1 of 1 open net|ROUTE_SUMMARY module=TOP_CONC_0 nets=30 unrouted=0"
+LOGNOT="left in place"
+export HANAN_RIP_WHOLE=1
+run_case ripup_whole_nets "" -v 1 $RIPW
+unset HANAN_RIP_WHOLE
 
 # 55e. samenet_*: MAGICAL placements (met4 cap, every layer bidirectional, -viacost 10); each design broke a
 #      same-net rule before its fix -- ota1 a stacked via's pad cross, ota3 gaps to its own shapes, leung_nmcnr

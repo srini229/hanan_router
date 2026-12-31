@@ -1,3 +1,5 @@
+#include <functional>
+#include <numeric>
 #include "Util.h"
 #include "Placement.h"
 #include "Router.h"
@@ -390,6 +392,124 @@ Geom::LayerRects Net::dropSameNetObstacles(const Geom::LayerRects& obs) const
   return kept;
 }
 
+// Metal wider than a layer's "WideSpacing" width, both ways, keeps more than the wire's own spacing: the shapes of other
+// nets are merged, opened by that width to leave their wide parts, and those are grown by the difference. The router
+// keeps its own spacing from what this returns. A pin of this net already closer than the rule keeps a way out: the
+// room is cut back from it by a wire and a space.
+Geom::LayerRects Net::wideMetalMargin(const Router::Router& router, const std::vector<const Geom::LayerRects*>& obs) const
+{
+  Geom::LayerRects margin;
+  Geom::LayerRects own;
+  std::set<int> layers;
+  for (const auto* o : obs) for (const auto& l : *o) layers.insert(l.first);
+  for (const int z : layers) {
+    const auto& rules = router.wideSpaces(z);
+    if (rules.empty()) continue;
+    const auto is = _ndrspaces.find(z);
+    const int space = std::max(std::min(router.spacex(z), router.spacey(z)), is != _ndrspaces.end() ? is->second : 0);
+    PolySet metal;
+    for (const auto* o : obs) {
+      const auto it = o->find(z);
+      if (it != o->end()) for (const auto& r : it->second) metal.insert(PRect(r.xmin(), r.ymin(), r.xmax(), r.ymax()));
+    }
+    PolySet room;
+    for (const auto& ws : rules) {
+      if (ws.second <= space) continue;
+      const int half = ws.first / 2, grow = ws.second - space;
+      PolySet wide(metal);
+      wide.shrink(half, half, half, half);
+      if (wide.empty()) continue;
+      wide.bloat(half + grow, half + grow, half + grow, half + grow);
+      room += wide;
+    }
+    if (room.empty()) continue;
+    if (own.empty()) own = ownMetalShapes();
+    const auto io = own.find(z);
+    if (io != own.end()) {
+      const int clear = space + std::max(router.widthx(z), router.widthy(z));
+      PRects parts;
+      get_rectangles(parts, room);
+      PolySet pins;
+      for (const auto& r : io->second) {
+        const Geom::Rect reach = r.bloatby(space);
+        const bool tooClose = std::any_of(parts.begin(), parts.end(), [&reach](const PRect& k) {
+          return bp::xl(k) < reach.xmax() && bp::xh(k) > reach.xmin() && bp::yl(k) < reach.ymax() && bp::yh(k) > reach.ymin(); });
+        if (tooClose) pins.insert(PRect(r.xmin() - clear, r.ymin() - clear, r.xmax() + clear, r.ymax() + clear));
+      }
+      room -= pins;
+    }
+    PRects rects;
+    get_rectangles(rects, room);
+    if (rects.empty()) continue;
+    auto& out = margin[z];
+    for (const auto& k : rects) out.emplace_back(bp::xl(k), bp::yl(k), bp::xh(k), bp::yh(k));
+    COUT_AT(LogLevel::NET) << "wide metal : " << out.size() << " rect(s) of extra room on layer " << z << " for net " << _name << '\n';
+  }
+  return margin;
+}
+
+// For each port of _pinSnapshot, then each of _wires, the group it is in: pins and wires that touch on a layer.
+std::vector<size_t> Net::connected() const
+{
+  const size_t np = _pinSnapshot.size(), n = np + _wires.size();
+  std::vector<size_t> up(n);
+  std::iota(up.begin(), up.end(), size_t(0));
+  std::function<size_t(size_t)> root = [&](size_t i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; };
+  auto shapes = [&](const size_t i) -> const Geom::LayerRects& {
+    return i < np ? _pinSnapshot[i].second : _wires[i - np].shapes;
+  };
+  auto touch = [](const Geom::LayerRects& a, const Geom::LayerRects& b) {
+    for (const auto& l : a) {
+      const auto it = b.find(l.first);
+      if (it == b.end()) continue;
+      for (const auto& ra : l.second)
+        for (const auto& rb : it->second)
+        {                                                     // along an edge at least: a corner joins nothing
+          const int dx = std::min(ra.xmax(), rb.xmax()) - std::max(ra.xmin(), rb.xmin());
+          const int dy = std::min(ra.ymax(), rb.ymax()) - std::max(ra.ymin(), rb.ymin());
+          if (dx >= 0 && dy >= 0 && dx + dy > 0) return true;
+        }
+    }
+    return false;
+  };
+  for (size_t i = 0; i < n; ++i)
+    for (size_t j = std::max(i + 1, np); j < n; ++j)          // two pins are joined by a wire only
+      if (root(i) != root(j) && touch(shapes(i), shapes(j))) up[root(j)] = root(i);
+  for (size_t i = 0; i < n; ++i) up[i] = root(i);
+  return up;
+}
+
+size_t Net::clearWires(const std::function<bool(const Geom::LayerRects&)>& hit)
+{
+  std::vector<Wire> keep;
+  if (_wiresWhole)
+    for (auto& w : _wires) if (!hit(w.shapes)) keep.push_back(std::move(w));
+  clearRoutes();
+  _wires.swap(keep);
+  const size_t np = _pinSnapshot.size();
+  std::map<const Port*, size_t> at;
+  for (size_t i = 0; i < np; ++i) at[_pinSnapshot[i].first] = i;
+  for (bool changed = true; changed && !_wires.empty(); ) {
+    const auto group = connected();
+    std::vector<Wire> left;
+    for (size_t w = 0; w < _wires.size(); ++w) {
+      const auto a = at.find(_wires[w].a), b = at.find(_wires[w].b);
+      if (a != at.end() && b != at.end() && group[a->second] == group[np + w] && group[b->second] == group[np + w])
+        left.push_back(std::move(_wires[w]));
+    }
+    changed = left.size() < _wires.size();
+    _wires.swap(left);
+  }
+  for (const auto& w : _wires) {
+    Geom::MergeLayerRects(_routeshapes, w.shapes, &_bbox);
+    Geom::MergeLayerRects(_routeshapeswithpins, w.shapes, &_bbox);
+    for (const Port* p : {w.a, w.b})
+      Geom::MergeLayerRects(const_cast<Geom::LayerRects&>(p->shapes()), w.shapes, &_bbox);
+    _wirelen += w.len;
+  }
+  return _wires.size();
+}
+
 void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::LayerRects& l2, const Geom::LayerRects& l3, const bool update, const int uu, const Geom::Rect& bbox, const std::string& modname)
 {
   //TIME_M();
@@ -427,6 +547,8 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
   }
   COUT_AT(LogLevel::NET) << "net : " << _name << " num pins : " << _pins.size() << '\n';
   bool corridorGuided = false;
+  router.setFineGrid(_paired);
+  router.setTrialSearch(_quick);
   if (_pins.size() > 1) {
     COUT_AT(LogLevel::NET) << "routing net : " << _name << ' ' << halfpm() << '\n';
     /*for (int i : {0, 1}) {
@@ -439,6 +561,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     const bool tracing = router.traceSameNetObstacles();
     const Geom::LayerRects l3t = tracing ? dropSameNetObstacles(l3) : Geom::LayerRects();
     const Geom::LayerRects obt = tracing ? dropSameNetObstacles(_obstacles) : Geom::LayerRects();
+    const Geom::LayerRects wideRoom = wideMetalMargin(router, {&l1, &l2, tracing ? &l3t : &l3, tracing ? &obt : &_obstacles});
 
     PortPairs ppairs = (_driver.empty() ? reorderPorts() : clockRouteOrder());
 
@@ -616,6 +739,16 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
     for (auto& pp : ppairs) {
       const auto& port1 = pp.first;
       const auto& port2 = pp.second;
+      if (_openOnly && _wiresWhole && !_wires.empty()) {
+        // the grid of a connection that is there already costs as much to lay out as any other's
+        const auto group = connected();
+        size_t g1 = group.size(), g2 = group.size();
+        for (size_t i = 0; i < _pinSnapshot.size(); ++i) {
+          if (_pinSnapshot[i].first == port1) g1 = group[i];
+          if (_pinSnapshot[i].first == port2) g2 = group[i];
+        }
+        if (g1 < group.size() && g1 == g2) continue;
+      }
       router.clearSourceTargets();
       if (verboseAt(LogLevel::NET)) COUT << "routing ports : " << port1->name() << ' ' << port2->name() << '\n';
       router.setName(_name + "__" + port1->name() + "__" + port2->name());
@@ -715,6 +848,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
       router.addObstacles(tracing ? l3t : l3, true);
       router.addObstacles(tracing ? obt : _obstacles, true);
       router.addObstacles(samenetobst, true);
+      router.addObstacles(wideRoom, true);
       const Geom::LayerRects keepout = trimWallToOwnMetal(keepoutWalls);
       if (getenv("HANAN_DEBUG_ESCAPE")) {
         for (auto& l : keepoutWalls) {
@@ -745,6 +879,7 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
           router.addObstacles(tracing ? l3t : l3, true);
           router.addObstacles(tracing ? obt : _obstacles, true);
           router.addObstacles(samenetobst, true);
+          router.addObstacles(wideRoom, true);
           if (!ko.empty()) router.addObstacles(ko, true, true);
           seedCorridorGrid(bands);
           installNetExtra();
@@ -811,6 +946,8 @@ void Net::route(Router::Router& router, const Geom::LayerRects& l1, const Geom::
         }
         Geom::MergeLayerRects(_routeshapeswithpins, sol, &_bbox);
         Geom::MergeLayerRects(_routeshapes, sol, &_bbox);
+        if (port1->isVirtualPort() || port2->isVirtualPort()) _wiresWhole = false;
+        else if (!sol.empty()) _wires.push_back(Wire{port1, port2, sol, static_cast<long>(router.solLength())});
       } else {
         _unroute = 1;
         addOpenWire(router.name());
